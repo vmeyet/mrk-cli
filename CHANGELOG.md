@@ -8,10 +8,12 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 ### Added
 
 - Without pictures, block and architecture diagrams draw as text instead of showing their source, up to 150 edges each.
+- Mermaid as text draws emphasis in labels bold or italic where Mermaid shows it so: `<b>`, `<strong>`, `<i>`, `<em>`, and `**bold**` or `*italic*` in a Markdown string.
 
 ### Changed
 
 - Mermaid as text is drawn by vt-mermaid 0.3: edges keep to the sides they name, labels find room, and packed graphs fold before they stack.
+- Mermaid as text shows emphasis tags as written where Mermaid does, as in a sequence diagram's messages.
 
 ## [0.11.0] - 2026-11-26
 

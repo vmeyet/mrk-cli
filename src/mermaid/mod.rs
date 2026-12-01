@@ -152,7 +152,7 @@ fn text_kept(source: &str, diagram: &Diagram, settings: &Settings) -> DrawnText 
 
 fn drawn_text(diagram: &Diagram, settings: &Settings) -> DrawnText {
     diagram.admit_text()?;
-    let (source, width, palette) = (diagram.source(), settings.width, settings.theme.palette);
+    let (source, width, palette) = (diagram.text_source(), settings.width, settings.theme.palette);
     worker::run(settings.diagram_deadline, move || text::render(&source, width, &palette)).map(Arc::new)
 }
 
@@ -215,6 +215,21 @@ mod tests {
         let plain = lines(render(HTML_LABELS, &test_settings())).iter().map(Line::plain).collect::<Vec<_>>().join("\n");
 
         insta::assert_snapshot!(plain);
+    }
+
+    #[cfg(feature = "cli")]
+    #[test]
+    fn html_and_markdown_emphasis_draws_bold_and_italic_in_text() {
+        let lines = lines(render(HTML_LABELS, &test_settings()));
+
+        insta::assert_snapshot!(crate::snapshot::ansi(&crate::document::Document { blocks: vec![Block::Lines(lines)] }));
+    }
+
+    #[test]
+    fn a_sequence_shows_emphasis_tags_as_written_in_text_as_mermaid_does() {
+        let lines = lines(render("sequenceDiagram\n  A->>B: <b>hi</b><span>!</span>", &test_settings()));
+
+        assert!(lines.iter().any(|line| line.plain().contains("<b>hi</b>!")), "{lines:?}");
     }
 
     #[test]
