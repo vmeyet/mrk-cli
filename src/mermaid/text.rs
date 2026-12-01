@@ -1,4 +1,4 @@
-use vt_mermaid::{GlyphSet, Role, Run};
+use vt_mermaid::{Emphasis, GlyphSet, Role, Run};
 
 use super::DiagramError;
 use super::catch::caught;
@@ -6,7 +6,7 @@ use crate::document::{Line, Rgb, Span, Style};
 use crate::theme::Palette;
 
 /// The diagram as vt-mermaid draws it no wider than `width`: node borders in `muted`, edges and their tips in
-/// `accent`, group frames in `subtle`, labels in `text`.
+/// `accent`, group frames in `subtle`, labels in `text`, bold or italic where their markup says so.
 pub fn render(source: &str, width: usize, palette: &Palette) -> Result<Vec<Line>, DiagramError> {
     let max_width = u16::try_from(width).unwrap_or(u16::MAX);
     let canvas = caught(|| vt_mermaid::render(source, max_width))?.map_err(|error| DiagramError::invalid(&error))?;
@@ -27,7 +27,13 @@ fn line(mut runs: Vec<Run<Role>>, palette: &Palette) -> Line {
         last.text.truncate(last.text.trim_end().len());
     }
     let drawn = runs.into_iter().filter(|run| !run.text.is_empty());
-    Line::new(drawn.map(|run| Span::new(run.text, Style::fg(colour(run.role, palette)))).collect())
+    Line::new(drawn.map(|run| Span::new(run.text, style(run.role, run.emphasis, palette))).collect())
+}
+
+fn style(role: Role, emphasis: Emphasis, palette: &Palette) -> Style {
+    let style = Style::fg(colour(role, palette));
+    let style = if emphasis.is_bold() { style.bold() } else { style };
+    if emphasis.is_italic() { style.italic() } else { style }
 }
 
 fn colour(role: Role, palette: &Palette) -> Rgb {
@@ -60,6 +66,14 @@ mod tests {
     #[test]
     fn each_role_takes_its_colour() {
         let lines = render(FLOWCHART, 80, &MRK_DARK.palette).unwrap();
+
+        insta::assert_snapshot!(crate::snapshot::ansi(&crate::document::Document { blocks: vec![crate::document::Block::Lines(lines)] }));
+    }
+
+    #[cfg(feature = "cli")]
+    #[test]
+    fn a_label_marked_bold_or_italic_is_drawn_so_in_its_colour() {
+        let lines = render("flowchart LR\n  A[\"<b>x</b> y\"] --> B[\"<i>z</i>\"]", 80, &MRK_DARK.palette).unwrap();
 
         insta::assert_snapshot!(crate::snapshot::ansi(&crate::document::Document { blocks: vec![crate::document::Block::Lines(lines)] }));
     }

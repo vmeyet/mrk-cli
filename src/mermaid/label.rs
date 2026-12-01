@@ -9,19 +9,32 @@ const ENTITIES: [(&str, char); 6] = [("amp", '&'), ("lt", '<'), ("gt", '>'), ("q
 const MAX_REFERENCE_BYTES: usize = 8;
 /// The one line break both engines read.
 const BREAK: &str = "<br>";
+/// The tags vt-mermaid draws bold or italic.
+const EMPHASIS_TAGS: [&str; 4] = ["b", "strong", "i", "em"];
 
-/// The source with its labels written as Mermaid shows them, for both engines: HTML tags dropped, a `<br>` in any
-/// spelling made the one both read, a markdown string's backticks and emphasis markers dropped, entities decoded in
-/// quoted strings, where no decoded `<` or `"` can end a label early. Never longer than the source, in one pass.
+/// The source with its labels written as Mermaid shows them, for the picture engine and both engines' counts: HTML
+/// tags dropped, a `<br>` in any spelling made the one both read, a markdown string's backticks and emphasis markers
+/// dropped, entities decoded in quoted strings, where no decoded `<` or `"` can end a label early. Never longer than
+/// the source, in one pass.
 pub fn clean(source: &str) -> String {
     source.split_inclusive('\n').map(cleaned_line).collect()
+}
+
+/// The source for vt-mermaid, which reads emphasis, markdown strings and entities as Mermaid does: the tags it would
+/// draw as written dropped, emphasis tags kept, a `<br>` in any spelling made the one both read. Never longer than the
+/// source, in one pass.
+pub fn clean_for_text(source: &str) -> String {
+    source
+        .split_inclusive('\n')
+        .map(|line| if is_styling(line) { Cow::Borrowed(line) } else { without_tags(line, shown_in_text) })
+        .collect()
 }
 
 fn cleaned_line(line: &str) -> Cow<'_, str> {
     if is_styling(line) {
         return Cow::Borrowed(line);
     }
-    match without_tags(line) {
+    match without_tags(line, shown_in_picture) {
         Cow::Borrowed(line) => with_strings_cleaned(line),
         Cow::Owned(line) => Cow::Owned(with_strings_cleaned(&line).into_owned()),
     }
@@ -32,16 +45,22 @@ fn is_styling(line: &str) -> bool {
     STYLING.iter().any(|keyword| line.starts_with(keyword))
 }
 
-fn without_tags(line: &str) -> Cow<'_, str> {
+/// Every tag replaced by what `shown` makes of it, given the tag as written and its name.
+fn without_tags<'a>(line: &'a str, shown: fn(&'a str, &str) -> &'a str) -> Cow<'a, str> {
     rewritten(line, &['<'], |text| match tag_at(text) {
-        Some((name, length)) => (Cow::Borrowed(shown(name)), length),
+        Some((name, length)) => (Cow::Borrowed(shown(&text[..length], name)), length),
         None => angles_at(text),
     })
 }
 
-/// What a tag leaves in its label: a line break, or nothing.
-fn shown(name: &str) -> &'static str {
+/// What a tag leaves in a label the picture engine draws: a line break, or nothing.
+fn shown_in_picture<'a>(_tag: &'a str, name: &str) -> &'a str {
     if name.eq_ignore_ascii_case("br") { BREAK } else { "" }
+}
+
+/// What a tag leaves in a label vt-mermaid draws: an emphasis tag as written, else what the picture engine keeps.
+fn shown_in_text<'a>(tag: &'a str, name: &str) -> &'a str {
+    if EMPHASIS_TAGS.iter().any(|emphasis| emphasis.eq_ignore_ascii_case(name)) { tag } else { shown_in_picture(tag, name) }
 }
 
 /// The name and length of the tag `text` opens on: `<name>`, `</name>`, `<name/>` or `<name attributes>` on one line;
@@ -216,6 +235,21 @@ mod tests {
     }
 
     #[test]
+    fn the_text_engine_keeps_emphasis_tags_and_loses_the_others() {
+        assert_eq!(
+            clean_for_text(r#"A["<b>A</b> <STRONG>B</STRONG> <i>C</i> <em>D</em>"] --> B[<span class="x">E</span><br/>F]"#),
+            r#"A["<b>A</b> <STRONG>B</STRONG> <i>C</i> <em>D</em>"] --> B[E<br>F]"#
+        );
+    }
+
+    #[test]
+    fn the_text_engine_reads_markdown_strings_and_entities_itself() {
+        let source = "A[\"`**bold** _it_`\"] --> B[\"a &amp; &lt;b&gt;\"]\n  style A fill:#123;\n";
+
+        assert_eq!(clean_for_text(source), source);
+    }
+
+    #[test]
     fn the_cleaned_source_is_never_longer() {
         let hostile = [
             "<a".repeat(32 * 1024),
@@ -227,6 +261,7 @@ mod tests {
 
         for source in &hostile {
             assert!(clean(source).len() <= source.len(), "{:?}", &source[..12]);
+            assert!(clean_for_text(source).len() <= source.len(), "{:?}", &source[..12]);
         }
     }
 }

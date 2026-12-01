@@ -92,8 +92,8 @@ impl Load {
 /// A diagram cleaned and parsed once, with what each engine's count says of it: layout time grows much faster than
 /// the source, which its 64 KiB cap alone does not bound.
 pub struct Diagram {
-    /// The source with its labels cleaned, what both engines read.
-    source: Arc<str>,
+    /// The source with its labels cleaned for vt-mermaid, which draws their emphasis.
+    text_source: Arc<str>,
     /// mermaid-rs-renderer's graph and what it costs as a picture, or why the picture is refused.
     picture: Result<(Arc<Graph>, usize), DiagramError>,
     /// What it costs as vt-mermaid's text, or why the text is refused.
@@ -105,16 +105,16 @@ impl Diagram {
     /// cleaned labels.
     pub fn new(source: &str) -> Result<Self, DiagramError> {
         sized(source)?;
-        let source: Arc<str> = label::clean(source).into();
-        readable(&source)?;
-        let graph = parsed(&source);
-        let text = text_cost(&source, graph.as_ref().ok());
+        let cleaned = label::clean(source);
+        readable(&cleaned)?;
+        let graph = parsed(&cleaned);
+        let text = text_cost(&cleaned, graph.as_ref().ok());
         let picture = graph.and_then(|graph| picture_cost(&graph).map(|cost| (Arc::new(graph), cost)));
-        Ok(Self { source, picture, text })
+        Ok(Self { text_source: label::clean_for_text(source).into(), picture, text })
     }
 
-    pub fn source(&self) -> Arc<str> {
-        Arc::clone(&self.source)
+    pub fn text_source(&self) -> Arc<str> {
+        Arc::clone(&self.text_source)
     }
 
     /// The graph to lay out as a picture, unless its count refuses one.
