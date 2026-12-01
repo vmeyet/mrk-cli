@@ -5,6 +5,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+## [0.12.0] - 2026-12-01
+
 ### Added
 
 - Without pictures, block and architecture diagrams draw as text instead of showing their source, up to 150 edges each.
@@ -260,6 +262,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 - Every byte written to the terminal passes one sanitizer; links are filtered by scheme and length; input and diagrams are size-capped.
 
+[0.12.0]: https://github.com/vmeyet/mrk-cli/compare/v0.11.0...v0.12.0
 [0.11.0]: https://github.com/vmeyet/mrk-cli/compare/v0.10.0...v0.11.0
 [0.10.0]: https://github.com/vmeyet/mrk-cli/compare/v0.9.0...v0.10.0
 [0.9.0]: https://github.com/vmeyet/mrk-cli/compare/v0.8.0...v0.9.0
