@@ -1566,18 +1566,18 @@ checksum = "0b928f33d975fc6ad9f86c8f283853ad26bdd5b10b7f1542aa2fa15e2289105a"
 
 [[package]]
 name = "vt-canvas"
-version = "0.1.0"
+version = "0.1.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "aa153785588942d9d3aa4de90c880bfd1d64af652f5df0ff48f445e1119e6e97"
+checksum = "82e2adf9530a6562f75e0a36febd0355cef256cc4c3cd87e017d39b90e9f4018"
 dependencies = [
  "unicode-width",
 ]
 
 [[package]]
 name = "vt-mermaid"
-version = "0.1.0"
+version = "0.3.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "f7a85158e437847f289cbeb187aa1b52c285dcd18524220c43f5daa90f22921f"
+checksum = "3f46dbc2b82555b87454863d9d1ae7acd3592c18111c23796442b42a91e37318"
 dependencies = [
  "vt-canvas",
 ]
