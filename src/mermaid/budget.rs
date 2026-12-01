@@ -30,7 +30,7 @@ const PICTURE_COST_MS: usize = 20;
 /// What vt-mermaid's text costs on top of a graph's edges, and what a sequence costs: 990 messages across 50
 /// participants took 33 ms.
 const TEXT_COST_MS: usize = 60;
-/// What a graph as text costs at most: vt-mermaid's routing budget of 6 million steps took at most 0.5 s.
+/// What a graph as text costs at most: vt-mermaid's layout and routing budget of 6 million steps took at most 0.5 s.
 const MAX_TEXT_COST_MS: usize = 500;
 /// An edge walled in is searched for over the whole grid, so few edges may take long: 8 took 113 ms, 24 took 240 ms.
 const TEXT_EDGE_COST_MS: usize = 8;
@@ -46,7 +46,8 @@ pub enum Load {
     /// Nodes, edges, subgraphs, commits, C4 shapes and relations, and chart marks, for the diagrams laid out in rows or
     /// rings.
     Elements,
-    /// Edges of a flowchart, class, state or ER diagram, which vt-mermaid routes on a grid: `a & b --> c & d` is four.
+    /// Edges of a flowchart, class, state, ER, block or architecture diagram, which vt-mermaid routes on a grid:
+    /// `a & b --> c & d` is four.
     Edges,
     /// Participants of a sequence diagram or branches of a git graph, the columns every row crosses.
     Lanes,
@@ -190,8 +191,8 @@ fn picture_cost(graph: &Graph) -> Result<usize, DiagramError> {
     load.within(count)
 }
 
-/// vt-mermaid spends nearly all its time routing the edges of a flowchart, class, state or ER diagram, draws a sequence
-/// row after row, and refuses any other kind at once.
+/// vt-mermaid spends nearly all its time routing the edges of a graph kind, draws a sequence row after row, and refuses
+/// any other kind at once.
 fn text_cost(source: &str, graph: Option<&Graph>) -> Result<usize, DiagramError> {
     let edges = graph.map_or_else(|| scanned_edges(source), graph_edges);
     edges.map_or(Ok(MIN_COST_MS), |edges| Load::Edges.within(edges))
@@ -229,7 +230,12 @@ fn chart_marks(graph: &Graph) -> usize {
 /// The edges vt-mermaid routes: those of a graph kind, none for a sequence, `None` for a kind it does not draw.
 fn graph_edges(graph: &Graph) -> Option<usize> {
     match graph.kind {
-        DiagramKind::Flowchart | DiagramKind::Class | DiagramKind::State | DiagramKind::Er => Some(graph.edges.len()),
+        DiagramKind::Flowchart
+        | DiagramKind::Class
+        | DiagramKind::State
+        | DiagramKind::Er
+        | DiagramKind::Block
+        | DiagramKind::Architecture => Some(graph.edges.len()),
         DiagramKind::Sequence => Some(0),
         _ => None,
     }
@@ -245,7 +251,7 @@ fn scanned_edges(source: &str) -> Option<usize> {
     }
     let arrows: &[&str] = if opens_on(&["classdiagram", "erdiagram"]) {
         &DOTTED_ARROWS
-    } else if opens_on(&["graph", "flowchart", "statediagram"]) {
+    } else if opens_on(&["graph", "flowchart", "statediagram", "block", "architecture"]) {
         &ARROWS
     } else {
         return None;
@@ -475,11 +481,11 @@ mod tests {
     }
 
     #[test]
-    fn a_parser_panic_is_a_crash() {
+    fn a_parser_panic_is_a_crash_costing_what_the_text_counts() {
         let panicking = "architecture-beta\n group )g(cloud)[G]";
 
         assert_eq!(picture_graph(panicking).unwrap_err(), DiagramError::Crashed);
-        assert_eq!(cost(panicking, true), MIN_COST_MS);
+        assert_eq!(cost(panicking, true), Load::Edges.cost_ms(0));
     }
 
     #[test]
@@ -540,10 +546,29 @@ mod tests {
         assert_eq!(graph_edges(&graph("graph TD\n  a --> b --> c\n  d; e")), Some(2));
         assert_eq!(graph_edges(&graph("graph TD\n  a & b & c --> d & e & f")), Some(9));
         assert_eq!(graph_edges(&graph("erDiagram\n  A ||--o{ B : has")), Some(1));
+        assert_eq!(graph_edges(&graph("block-beta\n  a b c\n  a --> b\n  b --> c")), Some(2));
+        assert_eq!(graph_edges(&graph("architecture-beta\n  service a(server)[A]\n  service b(disk)[B]\n  a:R --> L:b")), Some(1));
         assert_eq!(graph_edges(&graph("sequenceDiagram\n  a ->> b: hi")), Some(0));
         assert_eq!(graph_edges(&graph("pie\n  \"a\" : 1")), None);
         assert_eq!(admit_text(&chain(MAX_EDGES, "n")), Ok(()));
         assert_eq!(admit_text(&chain(MAX_EDGES + 1, "n")), Err(DiagramError::OverBudget(Load::Edges)));
+    }
+
+    #[test]
+    fn block_and_architecture_diagrams_at_the_edge_limit_pass_and_one_more_is_refused() {
+        fn block(count: usize) -> String {
+            format!("block-beta\n{}", (0..count).map(|index| format!("  n{index} --> n{}\n", index + 1)).collect::<String>())
+        }
+        fn architecture(count: usize) -> String {
+            let services: String = (0..=count).map(|index| format!("  service n{index}(server)[N]\n")).collect();
+            let edges: String = (0..count).map(|index| format!("  n{index}:R --> L:n{}\n", index + 1)).collect();
+            format!("architecture-beta\n{services}{edges}")
+        }
+
+        for diagram in [block, architecture] {
+            assert_eq!(admit_text(&diagram(MAX_EDGES)), Ok(()));
+            assert_eq!(admit_text(&diagram(MAX_EDGES + 1)), Err(DiagramError::OverBudget(Load::Edges)));
+        }
     }
 
     #[test]
@@ -552,6 +577,8 @@ mod tests {
         assert_eq!(scanned_edges("graph TD\n  a & b & c --> d & e --> f"), Some(3 * 2 + 2));
         assert_eq!(scanned_edges(&format!("sequenceDiagram\n{}", "  a ->> b: hi\n".repeat(1000))), Some(0));
         assert_eq!(scanned_edges("pie\n  \"a--b\" : 1"), None);
+        assert_eq!(scanned_edges("block-beta\n  a b\n  a --> b"), Some(1));
+        assert_eq!(scanned_edges("architecture-beta\n  service a(server)[A]\n  a:L -- R:b\n  a:T --> B:c"), Some(2));
         assert_eq!(scanned_edges("%% why\nclassDiagram\n  class A {\n    +f() int\n  }\n  A & C --> B\n  B ..> C"), Some(3));
     }
 

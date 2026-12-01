@@ -84,12 +84,14 @@ mod tests {
     }
 
     #[test]
-    fn sequence_state_class_and_er_diagrams_draw() {
+    fn sequence_state_class_er_block_and_architecture_diagrams_draw() {
         let sources = [
             ("sequenceDiagram\n  Alice->>Bob: Hello", "Alice"),
             ("stateDiagram-v2\n  [*] --> Idle\n  Idle --> Busy", "Busy"),
             ("classDiagram\n  Animal <|-- Duck", "Duck"),
             ("erDiagram\n  CUSTOMER ||--o{ ORDER : places", "ORDER"),
+            ("block-beta\n  api db\n  api --> db", "api"),
+            ("architecture-beta\n  service api(server)[Gateway]\n  service db(database)[Store]\n  api:R --> L:db", "Gateway"),
         ];
 
         for (source, label) in sources {
