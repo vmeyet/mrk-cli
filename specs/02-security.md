@@ -34,7 +34,7 @@ mrk's job is to make rendering a hostile file equivalent to rendering a boring o
    | picture | flowchart, class, state, ER, requirement, architecture | links: nodes, edges, edge labels, subgraphs, state notes, and each edge between two nodes already joined once per earlier one | 150 |
    | picture | sequence | participants, messages, notes, and each part of a frame (an `alt` with one `else` is two) | 400 |
    | picture | every other kind | nodes, edges, subgraphs, git commits, C4 shapes and relations, pie slices, timeline periods and events, xy chart categories, series and values | 600 |
-   | text | flowchart, class, state, ER, block, architecture | edges, which vt-mermaid routes on a grid; it refuses more itself, and refuses a diagram over 200 `classDef` classes, a styling statement listing over 200 ids, a style over 100 declarations or a node given over 50 classes, and a flowchart whose `click` URL is over 2048 bytes | 150 |
+   | text | flowchart, class, state, ER, block, architecture | edges, which vt-mermaid routes on a grid; it refuses more itself, and refuses a flowchart or state diagram over 200 `classDef` classes, a diagram with a styling statement listing over 200 ids, a style over 100 declarations or a node given over 50 classes, and a flowchart whose `click` URL is over 2048 bytes | 150 |
    | text | every other kind | nothing: vt-mermaid draws a sequence row after row, 990 messages across 50 participants in 33 ms, and refuses any other kind at once | none |
 
    When mermaid-rs-renderer cannot parse a diagram vt-mermaid reads, the text count comes from a scan of the source: each arrow counts the nodes on its left times those on its right (`a & b & c --> d & e` is six).
