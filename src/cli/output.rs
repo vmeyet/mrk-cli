@@ -4,7 +4,7 @@ use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result, bail};
-use mrk::document::{Document, Settings};
+use mrk::document::{Deadline, Document, MIN_CHOSEN_WIDTH, Settings};
 use mrk::terminal::pager::{self, Rendered, Session};
 use mrk::terminal::{self, Align, Capabilities};
 use mrk::theme::Theme;
@@ -12,7 +12,7 @@ use signal_hook::consts::{SIGINT, SIGQUIT};
 
 use super::UsageError;
 use super::signals::{Held, Interrupted};
-use crate::config::{DEFAULT_WIDTH, MIN_WIDTH};
+use crate::config::DEFAULT_WIDTH;
 
 const SIDE_MARGINS: usize = 4;
 /// How long one render may spend on diagrams, those left showing as source: the budget keeps a document it lets through
@@ -47,7 +47,7 @@ fn default_width(columns: u16) -> usize {
 }
 
 pub fn width(requested: Option<usize>, columns: u16) -> usize {
-    requested.unwrap_or_else(|| default_width(columns)).max(MIN_WIDTH)
+    requested.unwrap_or_else(|| default_width(columns)).max(MIN_CHOSEN_WIDTH)
 }
 
 /// Everything that decides the layout except the window width, so the pager can lay the document out again on resize.
@@ -71,7 +71,7 @@ impl Layout {
         settings.cell = capabilities.graphics.map(|graphics| graphics.cell);
         settings.hyperlinks = capabilities.hyperlinks;
         settings.jumbo_title = if self.jumbo_title { terminal::jumbo_title(&capabilities) } else { None };
-        settings.diagram_deadline = Some(Instant::now() + DIAGRAMS_TIME);
+        settings.deadline = Some(Deadline::At(Instant::now() + DIAGRAMS_TIME));
 
         let margin = terminal::margin(self.align, &capabilities, settings.width);
         Rendered { document: mrk::markdown::render(&self.source, &settings), margin }
@@ -137,7 +137,7 @@ mod tests {
     fn the_default_width_leaves_margins_and_caps_at_100() {
         assert_eq!(width(None, 80), 76);
         assert_eq!(width(None, 200), 100);
-        assert_eq!(width(None, 10), MIN_WIDTH);
+        assert_eq!(width(None, 10), MIN_CHOSEN_WIDTH);
         assert_eq!(width(Some(120), 80), 120);
     }
 

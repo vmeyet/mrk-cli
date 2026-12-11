@@ -5,12 +5,10 @@ use std::path::{Path, PathBuf};
 use anyhow::{Context, Result, anyhow};
 use serde::Deserialize;
 
+use mrk::document;
+
 use crate::cli::{UsageError, When, Where};
 
-pub const MIN_WIDTH: usize = 20;
-/// Wider than any window (a 4K screen in a 6-pixel font is about 640 columns): it only rejects absurd widths, such as
-/// one whose padding would overflow.
-pub const MAX_WIDTH: usize = 1000;
 pub const DEFAULT_WIDTH: usize = 100;
 const FILE: &str = "mrk/config.toml";
 
@@ -45,19 +43,10 @@ pub fn paths() -> Vec<PathBuf> {
     candidates(std::env::var_os("XDG_CONFIG_HOME"), home, platform)
 }
 
-/// The width when it lies within `MIN_WIDTH..=MAX_WIDTH`, else why not, for the flag, the environment and the config alike.
-pub fn check_width(width: usize) -> Result<usize, String> {
-    match width {
-        ..MIN_WIDTH => Err(format!("{width} is too narrow: {MIN_WIDTH} is the least")),
-        MIN_WIDTH..=MAX_WIDTH => Ok(width),
-        _ => Err(format!("{width} is too wide: {MAX_WIDTH} is the most")),
-    }
-}
-
 pub fn parse(text: &str) -> Result<Config> {
     let config: Config = toml::from_str(text)?;
     if let Some(width) = config.width {
-        check_width(width).map_err(|reason| anyhow!("width {reason}"))?;
+        document::check_width(width).map_err(|reason| anyhow!("width {reason}"))?;
     }
     Ok(config)
 }
@@ -159,14 +148,6 @@ mod tests {
         assert!(parse("width = \"wide\"").is_err());
         assert!(parse("width = 5").unwrap_err().to_string().contains("too narrow"));
         assert!(parse("width = 50000000").unwrap_err().to_string().contains("too wide"));
-    }
-
-    #[test]
-    fn a_width_is_kept_only_between_the_bounds() {
-        assert_eq!(check_width(MIN_WIDTH), Ok(MIN_WIDTH));
-        assert_eq!(check_width(MAX_WIDTH), Ok(MAX_WIDTH));
-        assert_eq!(check_width(MIN_WIDTH - 1), Err("19 is too narrow: 20 is the least".to_owned()));
-        assert_eq!(check_width(usize::MAX).unwrap_err(), format!("{} is too wide: 1000 is the most", usize::MAX));
     }
 
     #[test]

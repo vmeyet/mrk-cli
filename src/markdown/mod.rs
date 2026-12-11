@@ -20,6 +20,10 @@ use self::layout::Spacing;
 use crate::document::{Block, Document, Settings, Span, Style};
 use crate::{code, mermaid, text};
 
+/// The most Markdown a caller should hand `render`, what `mrk` reads of a file: every bound on the work is counted per
+/// document, so this one caps the document.
+pub const MAX_INPUT_BYTES: usize = 8 * 1024 * 1024;
+
 /// Renders GitHub-flavoured Markdown into a document at `settings.width`; images and links are never fetched.
 pub fn render(source: &str, settings: &Settings) -> Document {
     let blocks = layout::stack(groups(source, settings).into_iter().map(Group::stacked), Spacing::Loose);

@@ -1,4 +1,4 @@
-use super::header::header;
+use crate::mermaid::header::header;
 
 const KINDS: [(&str, &str); 29] = [
     ("graph", "flowchart"),

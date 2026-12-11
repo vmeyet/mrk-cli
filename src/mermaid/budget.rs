@@ -2,10 +2,9 @@ use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
 use super::DiagramError;
-#[cfg(feature = "images")]
-use super::graph::{self, Graph};
 use super::header::header;
 use super::label;
+use super::picture::Plan;
 
 /// Mermaid blocks above this size are shown as source.
 pub const MAX_SOURCE_BYTES: usize = 64 * 1024;
@@ -25,9 +24,6 @@ pub const MAX_DOCUMENT_COST_MS: usize = 12_000;
 const MIN_COST_MS: usize = 5;
 /// The most diagrams a document lays out.
 pub const MAX_DOCUMENT_DIAGRAMS: usize = MAX_DOCUMENT_COST_MS / MIN_COST_MS;
-/// What a picture costs on top of its layout: fitting and drawing it.
-#[cfg(feature = "images")]
-const PICTURE_COST_MS: usize = 20;
 /// What vt-mermaid's text costs on top of a graph's edges, and what a sequence costs: 990 messages across 50
 /// participants took 33 ms.
 const TEXT_COST_MS: usize = 60;
@@ -96,9 +92,8 @@ impl Load {
 pub struct Diagram {
     /// The source with its labels cleaned for vt-mermaid, which draws their emphasis.
     text_source: Arc<str>,
-    /// mermaid-rs-renderer's graph and what it costs as a picture, or why the picture is refused.
-    #[cfg(feature = "images")]
-    picture: Result<(Arc<Graph>, usize), DiagramError>,
+    /// What each engine's count reads of it with mermaid-rs-renderer's parse, when pictures are built in.
+    picture: Plan,
     /// What it costs as vt-mermaid's text, or why the text is refused.
     text: Result<usize, DiagramError>,
 }
@@ -106,34 +101,24 @@ pub struct Diagram {
 impl Diagram {
     /// Refuses, for both engines and before parsing, a block too large to read or naming too many lanes, counted on the
     /// cleaned labels.
-    #[cfg(feature = "images")]
     pub fn new(source: &str) -> Result<Self, DiagramError> {
-        let cleaned = cleaned(source)?;
-        let graph = graph::parsed(&cleaned);
-        let edges = graph.as_ref().map_or_else(|_| scanned_edges(&cleaned), graph::text_edges);
-        let picture = graph.and_then(|graph| graph::picture_cost(&graph).map(|cost| (Arc::new(graph), cost)));
-        Ok(Self { text_source: label::clean_for_text(source).into(), picture, text: text_cost(edges) })
-    }
-
-    /// Refuses a block too large to read or naming too many lanes, counted on the cleaned labels.
-    #[cfg(not(feature = "images"))]
-    pub fn new(source: &str) -> Result<Self, DiagramError> {
-        let cleaned = cleaned(source)?;
-        Ok(Self { text_source: label::clean_for_text(source).into(), text: text_cost(scanned_edges(&cleaned)) })
+        sized(source)?;
+        let cleaned = label::clean(source);
+        readable(&cleaned)?;
+        let picture = Plan::new(&cleaned);
+        let text = text_cost(picture.text_edges);
+        Ok(Self { text_source: label::clean_for_text(source).into(), picture, text })
     }
 
     pub fn text_source(&self) -> Arc<str> {
         Arc::clone(&self.text_source)
     }
 
-    /// The graph to lay out as a picture, unless its count refuses one.
-    #[cfg(feature = "images")]
-    pub fn picture_graph(&self) -> Result<Arc<Graph>, DiagramError> {
-        self.picture.as_ref().map(|(graph, _)| Arc::clone(graph)).map_err(Clone::clone)
+    pub(super) fn picture(&self) -> &Plan {
+        &self.picture
     }
 
-    /// Refuses what vt-mermaid would take too long to lay out: counted on mermaid-rs-renderer's graph when it parses
-    /// the diagram, else on a scan of the source, since vt-mermaid reads syntax mermaid-rs-renderer refuses.
+    /// Refuses what vt-mermaid would take too long to lay out.
     pub fn admit_text(&self) -> Result<(), DiagramError> {
         self.text.as_ref().map(|_| ()).map_err(Clone::clone)
     }
@@ -141,19 +126,8 @@ impl Diagram {
     /// What drawing it costs its document: as a picture when pictures are drawn and its count allows one, else as
     /// text; at least `MIN_COST_MS`, even when both counts refuse it, since parsing it took time.
     pub fn cost(&self, pictures: bool) -> usize {
-        let picture = self.picture_cost().filter(|_| pictures);
+        let picture = self.picture.cost.filter(|_| pictures);
         picture.or_else(|| self.text.as_ref().ok().copied()).map_or(MIN_COST_MS, |cost| cost.max(MIN_COST_MS))
-    }
-
-    #[cfg(feature = "images")]
-    fn picture_cost(&self) -> Option<usize> {
-        self.picture.as_ref().ok().map(|(_, cost)| cost + PICTURE_COST_MS)
-    }
-
-    #[cfg(not(feature = "images"))]
-    #[expect(clippy::unused_self, reason = "a build without pictures draws none, whatever the diagram")]
-    fn picture_cost(&self) -> Option<usize> {
-        None
     }
 }
 
@@ -191,13 +165,6 @@ impl Allowance {
     }
 }
 
-fn cleaned(source: &str) -> Result<String, DiagramError> {
-    sized(source)?;
-    let cleaned = label::clean(source);
-    readable(&cleaned)?;
-    Ok(cleaned)
-}
-
 fn sized(source: &str) -> Result<(), DiagramError> {
     if source.len() > MAX_SOURCE_BYTES { Err(DiagramError::Oversized) } else { Ok(()) }
 }
@@ -212,9 +179,9 @@ fn text_cost(edges: Option<usize>) -> Result<usize, DiagramError> {
     edges.map_or(Ok(MIN_COST_MS), |edges| Load::Edges.within(edges))
 }
 
-/// The edges vt-mermaid routes as `graph::text_edges` counts them, the keyword read by prefix with case ignored, so the
+/// The edges vt-mermaid routes as counted on mermaid-rs-renderer's graph, the keyword read by prefix with case ignored, so the
 /// count covers every source vt-mermaid reads as that kind.
-fn scanned_edges(source: &str) -> Option<usize> {
+pub(super) fn scanned_edges(source: &str) -> Option<usize> {
     let keyword = header(source)?.to_ascii_lowercase();
     let opens_on = |kinds: &[&str]| kinds.iter().any(|kind| keyword.starts_with(kind));
     if opens_on(&["sequencediagram"]) {
@@ -340,7 +307,7 @@ mod tests {
         let flowchart = chain(40, "a");
 
         #[cfg(feature = "images")]
-        assert_eq!(cost(&flowchart, true), Load::Links.cost_ms(41 + 40) + PICTURE_COST_MS);
+        assert_eq!(cost(&flowchart, true), Load::Links.cost_ms(41 + 40) + crate::mermaid::picture::PICTURE_COST_MS);
         assert_eq!(cost(&flowchart, false), Load::Edges.cost_ms(40));
         assert_eq!(cost(&format!("sequenceDiagram\n{}", "  a ->> b: hi\n".repeat(1000)), false), TEXT_COST_MS);
         assert_eq!(cost("pie\n  \"a\" : 1", false), MIN_COST_MS);
@@ -483,8 +450,8 @@ mod tests {
     mod pictures {
         use super::*;
 
-        fn picture_graph(source: &str) -> Result<Arc<Graph>, DiagramError> {
-            Diagram::new(source)?.picture_graph()
+        fn picture_graph(source: &str) -> Result<(), DiagramError> {
+            Diagram::new(source)?.picture().graph().map(|_| ())
         }
 
         #[test]

@@ -1,19 +1,11 @@
 mod budget;
 mod cache;
 mod catch;
-#[cfg(feature = "images")]
-mod frame;
-#[cfg(feature = "images")]
-mod graph;
 mod header;
-#[cfg(feature = "images")]
-mod kind;
 mod label;
-#[cfg(feature = "images")]
+#[cfg_attr(not(feature = "images"), path = "picture/off.rs")]
 mod picture;
 mod source;
-#[cfg(feature = "images")]
-mod svg;
 mod text;
 mod worker;
 
@@ -92,19 +84,13 @@ pub(crate) fn render_in_document(source: &str, settings: &Settings, allowance: &
     allowance.admit(source).and_then(|diagram| drawn(source, diagram, settings)).unwrap_or_else(|error| as_source(source, &error, settings))
 }
 
-#[cfg(feature = "images")]
 fn drawn(source: &str, diagram: &Diagram, settings: &Settings) -> Result<Block, DiagramError> {
-    match settings.cell.map(|cell| picture::render(source, diagram, cell, settings)) {
+    match settings.cell.and_then(|cell| picture::render(source, diagram.picture(), cell, settings)) {
         Some(Ok(picture)) => Ok(Block::Picture(picture)),
         // Given up on at the deadline, the picture left its text no time; kept, it starts neither engine again.
         Some(Err(DiagramError::TimedOut)) => Err(DiagramError::TimedOut),
         _ => as_text(source, diagram, settings),
     }
-}
-
-#[cfg(not(feature = "images"))]
-fn drawn(source: &str, diagram: &Diagram, settings: &Settings) -> Result<Block, DiagramError> {
-    as_text(source, diagram, settings)
 }
 
 /// vt-mermaid lays out for the width, so it runs again after a resize, unless it once ran out of time.
@@ -127,7 +113,7 @@ fn text_kept(source: &str, diagram: &Diagram, settings: &Settings) -> DrawnText 
 fn drawn_text(diagram: &Diagram, settings: &Settings) -> DrawnText {
     diagram.admit_text()?;
     let (source, width, palette) = (diagram.text_source(), settings.width, settings.theme.palette);
-    worker::run(settings.diagram_deadline, move || text::render(&source, width, &palette)).map(Arc::new)
+    worker::run(settings.deadline, move || text::render(&source, width, &palette)).map(Arc::new)
 }
 
 /// A diagram the deadline came before is not kept, so the next render, with a deadline of its own, lays it out.
@@ -406,7 +392,7 @@ mod tests {
         fn the_deepest_subgraphs_the_budget_admits_run_on_a_default_thread_stack() {
             let opening: String = (0..147).map(|level| format!(" subgraph s{level}\n")).collect();
             let source = format!("graph TD\n{opening} x --> y\n{}", " end\n".repeat(147));
-            assert!(budget::Diagram::new(&source).unwrap().picture_graph().is_ok());
+            assert!(budget::Diagram::new(&source).unwrap().picture().graph().is_ok());
 
             let drawn = std::thread::Builder::new()
                 .stack_size(2 * 1024 * 1024)
@@ -422,7 +408,8 @@ mod tests {
         fn a_diagram_the_deadline_came_before_shows_as_source_then_draws_on_the_next_render() {
             let source = tangled(20, 41);
 
-            let out_of_time = lines(render(&source, &Settings { diagram_deadline: Some(Instant::now()), ..with_cell() }));
+            let out_of_time =
+                lines(render(&source, &Settings { deadline: Some(crate::document::Deadline::At(Instant::now())), ..with_cell() }));
             let next = render(&source, &with_cell());
 
             assert_eq!(out_of_time[0].plain(), "mermaid: out of time for the document's diagrams");
@@ -434,7 +421,8 @@ mod tests {
             let source = tangled(20, 43);
             picture::DRAWINGS.keep(&source, &with_cell().theme.palette, Err(DiagramError::TimedOut));
 
-            let given_up = lines(render(&source, &Settings { diagram_deadline: Some(Instant::now()), ..with_cell() }));
+            let given_up =
+                lines(render(&source, &Settings { deadline: Some(crate::document::Deadline::At(Instant::now())), ..with_cell() }));
             let resized = lines(render(&source, &Settings { width: 60, ..with_cell() }));
 
             assert_eq!(given_up[0].plain(), "mermaid: too slow to lay out");

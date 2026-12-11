@@ -23,14 +23,17 @@ pub(crate) fn render_in_document(code: &str, language: Option<&str>, key: usize,
 fn panel(code: &str, language: Option<&str>, highlighted: usize, settings: &Settings) -> Vec<Line> {
     let (head, tail) = code.split_at(highlighted);
     let theme = &settings.theme;
-    let rows = highlight::highlight(head, language.filter(|_| !head.is_empty()), theme).chain(highlight::highlight(tail, None, theme));
+    let rows = highlight::highlight(head, language.filter(|_| !head.is_empty()), theme, settings.deadline)
+        .chain(highlight::highlight(tail, None, theme, None));
     panel::panel(rows, language, settings.width.max(MIN_WIDTH), &theme.palette)
 }
 
 #[cfg(test)]
 mod tests {
+    use std::time::Duration;
+
     use super::*;
-    use crate::document::test_settings;
+    use crate::document::{Deadline, test_settings};
 
     const RUST: &str = "fn main() {\n    let greeting = \"hello\";\n    println!(\"{greeting}\");\n}\n";
 
@@ -49,6 +52,16 @@ mod tests {
 
         assert_ne!(rust[1], text[1]);
         assert_eq!(rust[2..], text[2..]);
+    }
+
+    #[test]
+    fn past_the_deadline_the_lines_left_are_plain() {
+        let past =
+            Settings { deadline: Some(Deadline::Clock { now: || Duration::from_secs(2), at: Duration::from_secs(1) }), ..test_settings() };
+        let ahead = Settings { deadline: Some(Deadline::Clock { now: || Duration::ZERO, at: Duration::from_secs(1) }), ..test_settings() };
+
+        assert_eq!(render(RUST, Some("rust"), &past)[1..], render(RUST, Some("text"), &past)[1..]);
+        assert_eq!(render(RUST, Some("rust"), &ahead), render(RUST, Some("rust"), &test_settings()));
     }
 
     #[test]

@@ -8,10 +8,12 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 ### Breaking changes for library users
 
 - Pictures move behind the new default `images` feature, with mermaid-rs-renderer, resvg and the fonts: a library user with `default-features = false` adds `features = ["images"]` to keep them.
+- `Settings::diagram_deadline: Option<Instant>` is now `Settings::deadline: Option<Deadline>`: `Deadline::At(instant)` as before, or `Deadline::Clock` on a clock you give, and code stops being highlighted at it too.
 
 ### Added
 
 - `Rgb::hex` writes a colour as `#rrggbb`.
+- `document::check_width` with `MIN_CHOSEN_WIDTH` and `MAX_CHOSEN_WIDTH`, and `markdown::MAX_INPUT_BYTES`: the bounds `mrk` applies to a width and an input.
 - `wasm/` builds mrk for WebAssembly, drawing Markdown as JSON rows of styled runs, for a Claude Code mod; on WebAssembly syntect reads with fancy-regex, which leaves out a few syntaxes.
 
 ### Changed

@@ -3,10 +3,10 @@ use std::collections::HashMap;
 pub use mermaid_rs_renderer::Graph;
 use mermaid_rs_renderer::{DiagramKind, Edge};
 
-use super::DiagramError;
-use super::budget::Load;
-use super::catch::caught;
 use super::kind;
+use crate::mermaid::DiagramError;
+use crate::mermaid::budget::Load;
+use crate::mermaid::catch::caught;
 
 /// mermaid-rs-renderer's graph of a diagram, the one a picture lays out and both engines' counts read.
 pub fn parsed(source: &str) -> Result<Graph, DiagramError> {

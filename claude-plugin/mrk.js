@@ -39,6 +39,10 @@ export function render(markdown, columns, theme) {
 function __wbg_get_imports() {
     const import0 = {
         __proto__: null,
+        __wbg_now_e9398c30e6cb3919: function() {
+            const ret = performance.now();
+            return ret;
+        },
         __wbindgen_init_externref_table: function() {
             const table = wasm.__wbindgen_externrefs;
             table.set(0, undefined);

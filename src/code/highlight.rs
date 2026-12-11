@@ -6,19 +6,26 @@ use syntect::util::LinesWithEndings;
 use two_face::theme::{EmbeddedLazyThemeSet, EmbeddedThemeName};
 
 use super::language::{self, SYNTAXES};
-use crate::document::{Rgb, Span, Style};
+use crate::document::{Deadline, Rgb, Span, Style};
 use crate::theme::{SyntaxTheme, Theme};
 
 static THEMES: LazyLock<EmbeddedLazyThemeSet> = LazyLock::new(two_face::theme::extra);
 
 /// One entry per source line, highlighted as the panel takes it: no line ending, no background. A language without a
-/// syntax gives plain text in the palette's `text`, and so does a line that fails.
-pub fn highlight<'a>(code: &'a str, language: Option<&str>, theme: &Theme) -> impl Iterator<Item = Vec<Span>> + 'a {
+/// syntax gives plain text in the palette's `text`, and so does a line that fails or starts past the deadline.
+pub fn highlight<'a>(
+    code: &'a str,
+    language: Option<&str>,
+    theme: &Theme,
+    deadline: Option<Deadline>,
+) -> impl Iterator<Item = Vec<Span>> + 'a {
     let (text, surface) = (theme.palette.text, theme.palette.surface);
     let syntax = language.and_then(language::find);
     let mut highlighter = syntax.map(|syntax| HighlightLines::new(syntax, THEMES.get(embedded(theme.syntax))));
+    let has_passed = move || deadline.is_some_and(Deadline::has_passed);
     LinesWithEndings::from(code).map(move |line| {
-        match highlighter.as_mut().map(|highlighter| highlighter.highlight_line(line, &SYNTAXES)) {
+        let highlighter = highlighter.as_mut().filter(|_| !has_passed());
+        match highlighter.map(|highlighter| highlighter.highlight_line(line, &SYNTAXES)) {
             Some(Ok(regions)) => spans(&regions, surface),
             Some(Err(_)) | None => plain(line, text),
         }
@@ -80,7 +87,7 @@ mod tests {
 
     #[test]
     fn a_keyword_and_a_string_get_different_colours() {
-        let lines = highlight("fn main() {\n    let greeting = \"hello\";\n}\n", Some("rust"), &MRK_DARK).collect::<Vec<_>>();
+        let lines = highlight("fn main() {\n    let greeting = \"hello\";\n}\n", Some("rust"), &MRK_DARK, None).collect::<Vec<_>>();
 
         let keyword = foreground_of(&lines, "fn");
         let string = foreground_of(&lines, "hello");
@@ -91,7 +98,7 @@ mod tests {
     #[test]
     fn every_theme_highlights_with_its_syntax_theme() {
         for theme in crate::theme::names().filter_map(crate::theme::find) {
-            let lines: Vec<Vec<Span>> = highlight("fn main() {}\n", Some("rust"), &theme).collect();
+            let lines: Vec<Vec<Span>> = highlight("fn main() {}\n", Some("rust"), &theme, None).collect();
 
             assert_ne!(foreground_of(&lines, "fn"), Some(theme.palette.text), "{}", theme.name);
         }
@@ -99,14 +106,14 @@ mod tests {
 
     #[test]
     fn unknown_language_is_plain_text_colour() {
-        let lines: Vec<Vec<Span>> = highlight("let a = \"b\";\n", Some("klingon"), &MRK_DARK).collect();
+        let lines: Vec<Vec<Span>> = highlight("let a = \"b\";\n", Some("klingon"), &MRK_DARK, None).collect();
 
         assert_eq!(lines, vec![vec![Span::new("let a = \"b\";", Style::fg(MRK_DARK.palette.text))]]);
     }
 
     #[test]
     fn line_endings_go() {
-        let lines: Vec<Vec<Span>> = highlight("x\r\n\n", None, &MRK_DARK).collect();
+        let lines: Vec<Vec<Span>> = highlight("x\r\n\n", None, &MRK_DARK, None).collect();
 
         assert_eq!(lines, vec![vec![Span::new("x", Style::fg(MRK_DARK.palette.text))], vec![]]);
     }

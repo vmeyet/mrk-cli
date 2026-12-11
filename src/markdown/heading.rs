@@ -3,16 +3,11 @@ use comrak::nodes::AstNode;
 use super::context::Context;
 use super::inline;
 use super::layout;
-#[cfg(feature = "images")]
-use crate::document::Picture;
-use crate::document::{Block, JumboTitle, Line, Span, Style};
-#[cfg(feature = "images")]
-use crate::raster;
-use crate::text;
+use crate::document::{Block, JumboTitle, Line, Picture, Span, Style};
+use crate::{raster, text};
 
 const H1_RULE: &str = "━";
 const H2_BAR: &str = "▍ ";
-#[cfg(feature = "images")]
 const JUMBO_ROWS: u16 = 2;
 
 pub(super) fn render<'a>(node: &'a AstNode<'a>, level: u8, context: &Context) -> Vec<Block> {
@@ -50,16 +45,10 @@ fn jumbo(spans: &[Span], context: &Context) -> Option<Vec<Block>> {
 }
 
 /// A picture of the line in the `h1` colour, its text concealed under it so it still copies as text.
-#[cfg(feature = "images")]
 fn title_picture(line: &Line, context: &Context) -> Option<Block> {
     let text = line.plain().trim_end().to_owned();
     let picture = raster::line(&text, context.palette().h1, context.settings.cell?, JUMBO_ROWS, context.width()).ok()?;
     Some(Block::Picture(Picture { concealed_text: Some(text), ..picture }))
-}
-
-#[cfg(not(feature = "images"))]
-fn title_picture(_line: &Line, _context: &Context) -> Option<Block> {
-    None
 }
 
 fn h2<'a>(node: &'a AstNode<'a>, context: &Context) -> Vec<Line> {

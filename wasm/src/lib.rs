@@ -7,52 +7,68 @@
 //! ```
 //!
 //! `fg` and `bg` are `#rrggbb`, absent for the default colours; `bold`, `italic`, `underline`, `strike` and `dim` are
-//! there, `true`, only when set, to keep the JSON small. Mermaid diagrams are box-drawing text, never pictures.
+//! there, `true`, only when set, to keep the JSON small. Mermaid diagrams are box-drawing text, never pictures; past
+//! `TIME_PER_CALL` they show as source, and code is plain.
 //!
 //! A document not laid out is why, in words: `{ "error": "200000 columns is too wide: 1000 is the most" }`.
 //!
 //! Every text passed `sanitize::text`; it still quotes the Markdown, which is untrusted: strip control characters
 //! before it reaches a terminal.
 
-use mrk::document::{Block, Document, Settings, Span, Style};
+use std::time::Duration;
+
+use mrk::document::{Block, Deadline, Document, Settings, Span, Style, check_width};
+use mrk::markdown::{self, MAX_INPUT_BYTES};
+use mrk::sanitize;
 use mrk::theme::{self, Appearance, Theme};
-use mrk::{markdown, sanitize};
 use serde_json::{Map, Value, json};
 use wasm_bindgen::prelude::wasm_bindgen;
 
-/// `mrk --width`'s bounds.
-const MIN_COLUMNS: u32 = 20;
-const MAX_COLUMNS: u32 = 1000;
-/// The most `mrk` reads of a file.
-const MAX_INPUT_BYTES: usize = 8 * 1024 * 1024;
+/// The host cannot interrupt a call, so this long after it starts no diagram is laid out and no code line highlighted:
+/// those left show as source or plain (`specs/02-security.md` rule 4).
+const TIME_PER_CALL: Duration = Duration::from_secs(3);
+
+#[wasm_bindgen]
+extern "C" {
+    /// The host's clock, in milliseconds: WebAssembly has none of its own.
+    #[wasm_bindgen(js_namespace = performance, js_name = now)]
+    fn performance_now() -> f64;
+}
 
 /// Lays `markdown` out `columns` wide in `theme` (a theme name, or `dark` or `light` for mrk's own pair), as the JSON
 /// the crate's doc describes.
 #[wasm_bindgen]
 pub fn render(markdown: &str, columns: u32, theme: &str) -> String {
-    match settings(markdown, columns, theme) {
+    render_until(markdown, columns, theme, host_now)
+}
+
+/// A clock that cannot be read counts as past every deadline.
+fn host_now() -> Duration {
+    Duration::try_from_secs_f64(performance_now() / 1000.0).unwrap_or(Duration::MAX)
+}
+
+fn render_until(markdown: &str, columns: u32, theme: &str, now: fn() -> Duration) -> String {
+    match settings(markdown, columns, theme, now) {
         Ok(settings) => rows(&markdown::render(markdown, &settings)),
         Err(error) => json!({ "error": error }),
     }
     .to_string()
 }
 
-fn settings(markdown: &str, columns: u32, theme: &str) -> Result<Settings, String> {
+fn settings(markdown: &str, columns: u32, theme: &str, now: fn() -> Duration) -> Result<Settings, String> {
     if markdown.len() > MAX_INPUT_BYTES {
         return Err(format!("the file is larger than {} MiB, the most mrk reads", MAX_INPUT_BYTES / 1024 / 1024));
     }
     let mut settings = Settings::default();
     settings.width = width(columns)?;
     settings.theme = theme_named(theme)?;
+    settings.deadline = Some(Deadline::Clock { now, at: now().saturating_add(TIME_PER_CALL) });
     Ok(settings)
 }
 
 fn width(columns: u32) -> Result<usize, String> {
-    match columns {
-        ..MIN_COLUMNS => Err(format!("{columns} columns is too narrow: {MIN_COLUMNS} is the least")),
-        MIN_COLUMNS..=MAX_COLUMNS => usize::try_from(columns).map_err(|error| error.to_string()),
-        _ => Err(format!("{columns} columns is too wide: {MAX_COLUMNS} is the most")),
-    }
+    let columns = usize::try_from(columns).unwrap_or(usize::MAX);
+    check_width(columns).map_err(|error| error.to_string())
 }
 
 fn theme_named(theme: &str) -> Result<Theme, String> {
@@ -92,10 +108,29 @@ fn style_fields(style: Style) -> impl Iterator<Item = (String, Value)> {
 mod tests {
     #![allow(clippy::unwrap_used)]
 
+    use std::sync::atomic::{AtomicU64, Ordering};
+
+    use mrk::document::{MAX_CHOSEN_WIDTH, MIN_CHOSEN_WIDTH};
+
     use super::*;
 
+    /// A clock that stands still, so no deadline passes.
+    fn stopped() -> Duration {
+        Duration::ZERO
+    }
+
+    /// A clock an hour later at every read, so a deadline passes once read again.
+    fn racing() -> Duration {
+        static HOURS: AtomicU64 = AtomicU64::new(0);
+        Duration::from_secs(3600 * HOURS.fetch_add(1, Ordering::Relaxed))
+    }
+
+    fn rendered_in(markdown: &str, columns: u32, theme: &str) -> Value {
+        serde_json::from_str(&render_until(markdown, columns, theme, stopped)).unwrap()
+    }
+
     fn rendered(markdown: &str, columns: u32) -> Value {
-        serde_json::from_str(&render(markdown, columns, "dark")).unwrap()
+        rendered_in(markdown, columns, "dark")
     }
 
     fn texts(rendered: &Value) -> Vec<String> {
@@ -136,7 +171,7 @@ mod tests {
 
     #[test]
     fn dark_and_light_name_mrks_own_pair_and_a_theme_is_found_by_name() {
-        let h1 = |theme: &str| serde_json::from_str::<Value>(&render("# T", 40, theme)).unwrap()["rows"][0][0]["fg"].clone();
+        let h1 = |theme: &str| rendered_in("# T", 40, theme)["rows"][0][0]["fg"].clone();
 
         assert_eq!(h1("light"), json!(theme::MRK_LIGHT.palette.h1.hex()));
         assert_eq!(h1("dark"), json!(theme::MRK_DARK.palette.h1.hex()));
@@ -145,15 +180,17 @@ mod tests {
 
     #[test]
     fn an_unknown_theme_is_an_error_without_its_controls() {
-        assert_eq!(render("# T", 40, "no\u{1b}pe"), json!({ "error": "no theme is called nope" }).to_string());
+        assert_eq!(rendered_in("# T", 40, "no\u{1b}pe"), json!({ "error": "no theme is called nope" }));
     }
 
     #[test]
     fn columns_within_the_cli_bounds_lay_out_and_outside_are_an_error() {
-        assert!(rendered("x", MIN_COLUMNS).get("rows").is_some());
-        assert!(rendered("x", MAX_COLUMNS).get("rows").is_some());
-        assert_eq!(rendered("x", MIN_COLUMNS - 1), json!({ "error": "19 columns is too narrow: 20 is the least" }));
-        assert_eq!(rendered("x", MAX_COLUMNS + 1), json!({ "error": "1001 columns is too wide: 1000 is the most" }));
+        let [least, most] = [MIN_CHOSEN_WIDTH, MAX_CHOSEN_WIDTH].map(|width| u32::try_from(width).unwrap());
+
+        assert!(rendered("x", least).get("rows").is_some());
+        assert!(rendered("x", most).get("rows").is_some());
+        assert_eq!(rendered("x", least - 1), json!({ "error": "19 is too narrow: 20 is the least" }));
+        assert_eq!(rendered("x", most + 1), json!({ "error": "1001 is too wide: 1000 is the most" }));
     }
 
     #[test]
@@ -177,5 +214,16 @@ mod tests {
         let diagram = texts(&rendered("```mermaid\nflowchart LR\n  A --> B\n```", 40));
 
         assert!(diagram.iter().any(|row| row.contains('┌')), "{diagram:?}");
+    }
+
+    #[test]
+    fn a_diagram_once_the_deadline_passed_shows_as_source_with_its_note() {
+        let markdown = "```mermaid\nflowchart LR\n  A --> B\n```";
+
+        let late: Value = serde_json::from_str(&render_until(markdown, 80, "dark", racing)).unwrap();
+
+        let texts = texts(&late);
+        assert_eq!(texts[0].trim(), "mermaid: out of time for the document's diagrams", "{texts:?}");
+        assert!(texts.iter().any(|row| row.contains("A --> B")), "{texts:?}");
     }
 }
