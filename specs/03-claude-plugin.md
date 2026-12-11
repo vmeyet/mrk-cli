@@ -6,17 +6,19 @@ It runs mrk as WebAssembly (`01-architecture.md`, WebAssembly), from the committ
 ## The reply
 
 - A `ui.render` hook on `AssistantMessage`, in the terminal's fullscreen transcript only, draws the reply as one `Markdown` answering its own links (`onLinkPress`, `pressableLinks`); anywhere else, and for a reply naming no Markdown file, it hands the reply to the engine unchanged.
+- Known limit: a reply holding a fenced block (in a quote or a list item too, a line ending in `\r` too), and a summary, stay the engine's, their paths not clickable here. The engine asks `CodeBlock` hooks, such as vt-mermaid's, from the text the `AssistantMessage` hooks pass on, and marks a summary itself; a `Markdown` of the mod's own does neither.
+  No route keeps both: the engine raises `ui.press` only for links a plugin's own `Markdown` drew, `ui.pointer` only for a backdrop, and no event for a click on a link it drew itself or for its own file pane, so a rewrite passed on through `next` would draw links nobody answers.
 - Claude Code links bare paths itself and opens them in its own file pane, before a plugin hears the click, so the mod writes the paths as links first: a code span or a bare word that is a path ending in `.md` (letters, digits, `_`, `.`, `-` and `/`, absolute or relative to the session's directory, `.` and `..` folded) becomes `[path](file:///absolute/path)`, the code span kept inside the link text.
-  A bare path starts a line or follows a space, a bracket, a quote or an emphasis mark, and no word, path or extension follows it (`README.md.bak` is none).
-  Only a path to a file that is there becomes a link (`$.fs.stat`, a file found kept for the module's life, so a redraw asks nothing, one not found asked again); fenced blocks (in a quote or a list item too, closed only by a bare fence of their kind), links, URLs and autolinks stay as written.
+  A bare path starts a line or follows a space, a bracket, a quote or an emphasis mark, starts on no `_` (`_README.md_` links `README.md`), and no word, path or extension follows it (`README.md.bak` is none).
+  Only a path to a file that is there becomes a link (`$.fs.stat`, at most 256 distinct paths a reply, a file found kept for the module's life, so a redraw asks nothing, one not found asked again); indented code (outside a list), reference definitions, URLs, autolinks and bracketed text stay as written: link text, a reference link's text and a bracket nested one deep, a path among deeper brackets being a known limit.
 - The links a press answers are those it wrote and the `file:///….md` links the reply already holds, at most 256 of at most 2,048 characters; every other link keeps the surface's own behaviour.
 
 ## The pane
 
 - A press keeps the file's path in `$.state` (`mrk.opened`) and opens the pane `mrk`, titled with the file's name.
 - The pane draws the file at its `bodyColumns`, as `render` lays it out in `mrk-dark` (Claude Code does not say whether its theme is light or dark): each span a `Text` with its colours, bold, italic, underline, strikethrough and dim.
-  A new width, theme, file or modification time lays it out again; otherwise the last layout is drawn.
-- Below `min_columns()` (20) the pane says it is too narrow and reads nothing; a file over `max_input_bytes()` (`markdown::MAX_INPUT_BYTES`, 8 MiB) says it is too large, read no further than its size; a file that cannot be read, or that mrk refuses, says so in one dim line. Nothing throws.
+  A new width, theme, file or modification time lays it out again; otherwise the last layout is drawn, a layout kept only when no newer one was asked for meanwhile.
+- Below `min_columns()` (20) the pane says it is too narrow and reads nothing; a file over `max_input_bytes()` (`markdown::MAX_INPUT_BYTES`, 8 MiB) says it is too large, read no further than its size; a file that cannot be read, or that mrk refuses, says so in one dim line, and so does a renderer that does not compile, compiled again at the next draw. Nothing throws.
 - Every text drawn has its control characters stripped, after `sanitize`, since it quotes the file.
 - A call that throws (a panic aborts it on WebAssembly) marks the instance broken, and the next call starts a fresh one with the glue's `__wbg_reset_state` (`scripts/wasm` passes `--experimental-reset-state-function`).
 

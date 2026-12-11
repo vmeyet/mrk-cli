@@ -1,6 +1,6 @@
 import { expect, test } from 'claude-code/testing'
 
-import { linked, pathOf } from '../hooks/links'
+import { hasFence, linked, pathOf } from '../hooks/links'
 
 const FILES = new Set(['/repo/README.md', '/repo/docs/a.md', '/repo/my (notes)/b.md'])
 const isFile = async (path: string) => FILES.has(path)
@@ -26,10 +26,31 @@ test('an angle bracket in prose hides no path', async () => {
   expect((await link('a < b, see README.md > c')).hrefs).toEqual(['file:///repo/README.md'])
 })
 
-test('a fence in a quote is skipped, and a fence with an info string does not close one', async () => {
-  const text = '> ```\n> cat README.md\n> ```\n\n````\n```sh\ncat docs/a.md\n```\n````'
+test('a fence opens in a quote, a list item or a line ending in a carriage return', () => {
+  expect(hasFence('> ```\n> cat README.md\n> ```')).toBe(true)
+  expect(hasFence('- ~~~\n  x\n  ~~~')).toBe(true)
+  expect(hasFence('Read it:\r\n```sh\r\ncat README.md\r\n```\r\n')).toBe(true)
+  expect(hasFence('Inline ``` is no fence, nor `README.md`.')).toBe(false)
+})
+
+test('indented code is left as written, an indented list item line is not', async () => {
+  const code = 'Run:\n\n    cat README.md\n'
+  expect(await link(code)).toEqual({ text: code, hrefs: [] })
+  expect((await link('- one\n\n    see README.md')).hrefs).toEqual(['file:///repo/README.md'])
+})
+
+test('a path in underscores links, its underscores kept around the link', async () => {
+  expect((await link('Read _README.md_ now.')).text).toBe('Read _[README.md](file:///repo/README.md)_ now.')
+})
+
+test('a reference definition and bracketed text, nested brackets too, are left as written', async () => {
+  const text = '[readme]: README.md\n\nSee [the [new] docs/a.md](https://x.io) and [docs/a.md][readme].'
 
   expect(await link(text)).toEqual({ text, hrefs: [] })
+})
+
+test('a file link whose escapes do not decode is not answered', async () => {
+  expect((await link('The [spec](file:///repo/100%.md).')).hrefs).toEqual([])
 })
 
 test('a folder name with parentheses or spaces gives a link that leads back to its path', async () => {

@@ -3,41 +3,53 @@ export type Linked = { text: string; hrefs: string[] }
 
 type Candidate = { start: number; end: number; label: string; file: string }
 
-// A fence opens on a line of its own, in a quote or a list item too; only a bare fence of its kind closes it.
-const FENCE = /^(?:\s*(?:>|[-*+]|\d+[.)])\s*)*(`{3,}|~{3,})(.*)$/
-// A link, a URL, an autolink, a code span, or a bare path ending in `.md` that no word or path runs into.
+const FENCE = /^(?:\s*(?:>|[-*+]|\d+[.)])\s*)*(?:`{3,}|~{3,})/
+const LIST_ITEM = /^ {0,3}(?:[-*+]|\d+[.)])\s/
+const INDENTED = /^(?: {4}|\t)/
+const REFERENCE_DEFINITION = /^ {0,3}\[[^\]]+\]:/
+// Bracketed text (one nesting deep, with its inline or reference target), a URL, an autolink, a code span, or a bare
+// `.md` path after a space, a bracket, a quote or an emphasis mark, followed by no word, path or extension.
 const TOKEN =
-  /\[[^\]\n]*\]\(([^)\s]*)[^)\n]*\)|[a-zA-Z][\w+.-]*:\/\/\S+|<[a-zA-Z][\w+.-]*:[^\s>]*>|(`+)([^`\n]+?)\2|(?<![^\s([{"'*_])((?:\.{1,2}\/|\/)?[\w.-]+(?:\/[\w.-]+)*\.md)(?!\.?[\w/-])/g
+  /\[(?:[^[\]\n]|\[[^[\]\n]*\])*\](?:\(([^)\s]*)[^)\n]*\)|\[[^\]\n]*\])?|[a-zA-Z][\w+.-]*:\/\/\S+|<[a-zA-Z][\w+.-]*:[^\s>]*>|(`+)([^`\n]+?)\2|(?<![^\s([{"'*_])((?:\.{1,2}\/|\/)?[a-zA-Z0-9.-][\w.-]*(?:\/[\w.-]+)*\.md)(?!\.?[a-zA-Z0-9/-]|\.?_\w)/g
 const PATH = /^(?:\.{1,2}\/|\/)?[\w.-]+(?:\/[\w.-]+)*\.md$/
 const FILE_LINK = /^file:\/\/\/.+\.md$/
-// What `pressableLinks` holds at most.
-const MAX_HREFS = 256
-const MAX_HREF_LENGTH = 2048
+const MAX_PRESSABLE_LINKS = 256
+const MAX_PRESSABLE_LINK_LENGTH = 2048
+
+/** Whether the text holds a fenced block, in a quote or a list item too. */
+export function hasFence(text: string): boolean {
+  return lines(text).some(line => FENCE.test(line))
+}
 
 /**
  * Makes each `.md` path the text names, in a code span or bare, into a link to the file, when `isFile` says the file is
- * there; relative paths resolve against `cwd`. Fenced blocks, links and URLs are left as written, a `file:` link to a
- * `.md` file already there joining the links a press answers.
+ * there; relative paths resolve against `cwd`. Indented code, bracketed text, URLs and reference definitions are left
+ * as written, a `file:` link to a `.md` file already written joining the links a press answers.
  */
 export async function linked(text: string, cwd: string, isFile: (path: string) => Promise<boolean>): Promise<Linked> {
   const { candidates, written } = scanned(text, cwd)
-  const files = [...new Set(candidates.map(candidate => candidate.file))]
+  const files = [...new Set(candidates.map(candidate => candidate.file))].slice(0, MAX_PRESSABLE_LINKS)
   const found = new Set((await Promise.all(files.map(async file => ((await isFile(file)) ? file : undefined)))).filter(isDefined))
   const answered = new Set<string>()
-  written.forEach(link => answers(answered, link))
+  written.filter(link => pathOf(link) !== undefined).forEach(link => answers(answered, link))
   const kept = candidates.filter(candidate => found.has(candidate.file) && answers(answered, href(candidate.file)))
 
   return { text: rewritten(text, kept), hrefs: [...answered] }
 }
 
-/** The absolute path a pressed link names. */
-export function pathOf(link: string): string {
-  return decodeURIComponent(new URL(link).pathname)
+/** The absolute path a pressed link names, `undefined` when its escapes do not decode. */
+export function pathOf(link: string): string | undefined {
+  try {
+    return decodeURIComponent(new URL(link).pathname)
+  } catch {
+    return undefined
+  }
 }
 
 /** Whether a press can answer `link`, which joins the answered ones while there is room. */
 function answers(answered: Set<string>, link: string): boolean {
-  if (!answered.has(link) && answered.size < MAX_HREFS && link.length <= MAX_HREF_LENGTH) answered.add(link)
+  const hasRoom = answered.size < MAX_PRESSABLE_LINKS && link.length <= MAX_PRESSABLE_LINK_LENGTH
+  if (hasRoom) answered.add(link)
   return answered.has(link)
 }
 
@@ -45,15 +57,14 @@ function scanned(text: string, cwd: string): { candidates: Candidate[]; written:
   const candidates: Candidate[] = []
   const written: string[] = []
   let offset = 0
-  let fence: string | undefined
+  let previous: 'blank' | 'code' | 'text' = 'blank'
+  let isInList = false
   for (const line of text.split('\n')) {
-    const [, marks, info = ''] = FENCE.exec(line) ?? []
-    if (fence !== undefined) {
-      const closes = marks !== undefined && marks[0] === fence[0] && marks.length >= fence.length && info.trim() === ''
-      fence = closes ? undefined : fence
-    } else if (marks !== undefined) {
-      fence = marks
-    } else {
+    const isBlank = line.trim() === ''
+    const isCode: boolean = INDENTED.test(line) && !isInList && (previous === 'blank' || previous === 'code')
+    isInList = isBlank || INDENTED.test(line) ? isInList : LIST_ITEM.test(line)
+    previous = isBlank ? 'blank' : isCode ? 'code' : 'text'
+    if (!isCode && !REFERENCE_DEFINITION.test(line)) {
       for (const match of line.matchAll(TOKEN)) {
         const [whole, link, , code, bare] = match
         const [start, end] = [offset + match.index, offset + match.index + whole.length]
@@ -77,6 +88,10 @@ function rewritten(text: string, kept: Candidate[]): string {
   }
 
   return result + text.slice(from)
+}
+
+function lines(text: string): string[] {
+  return text.split('\n').map(line => line.replace(/\r$/, ''))
 }
 
 function absolute(path: string, cwd: string): string {

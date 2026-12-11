@@ -3,7 +3,7 @@ import type { EngineInterface, Register } from 'claude-code'
 
 import { __wbg_reset_state, initSync, max_input_bytes, min_columns, render } from '../mrk.js'
 import type { Opened } from '../types'
-import { linked, pathOf } from './links'
+import { hasFence, linked, pathOf } from './links'
 
 type Span = { text: string; fg?: string; bg?: string; bold?: boolean; italic?: boolean; underline?: boolean; strike?: boolean; dim?: boolean }
 type Drawing = { lines: Span[][] } | { error: string }
@@ -12,8 +12,7 @@ type Renderer = { render: typeof render; minColumns: number; maxInputBytes: numb
 const PANE = 'mrk'
 // Claude Code does not say whether its theme is light or dark.
 const THEME = 'dark'
-// The most bytes one `$.fs.read` hands back.
-const READ_BYTES = 4 * 1024 * 1024
+const MAX_BYTES_PER_READ = 4 * 1024 * 1024
 
 // Change the tag when `Opened` changes: it declines what an earlier version stored, which outlives a reload.
 const opened = atom({ plugin: 'mrk', key: 'opened' } as const, null, { shape: 'opened-1' })
@@ -21,11 +20,12 @@ const opened = atom({ plugin: 'mrk', key: 'opened' } as const, null, { shape: 'o
 let renderer: Promise<Renderer> | undefined
 let isBroken = false
 let last: { key: string; drawing: Drawing } | undefined
+let newestKey: string | undefined
 const files = new Set<string>()
 
 export const register: Register = on => {
   on('ui.render', { component: 'AssistantMessage' }, async ($, e, next) => {
-    if (e.surface !== 'terminal' || e.viewport?.isFullscreen !== true || !e.props.text.includes('.md')) {
+    if (!isTakenOver(e.surface, e.viewport?.isFullscreen, e.props)) {
       return next(e)
     }
     const { text, hrefs } = await linked(e.props.text, await $.session.cwd(), path => isFile($, path))
@@ -34,7 +34,7 @@ export const register: Register = on => {
     }
     const { Markdown } = $.ui.resolve(e)
 
-    return <Markdown key="reply" text={text} pressableLinks={hrefs} onLinkPress={link => open($, pathOf(link.href))} />
+    return <Markdown key="reply" text={text} pressableLinks={hrefs} onLinkPress={link => open($, link.href)} />
   })
 
   on('ui.render', { component: 'Pane', requestId: PANE }, async ($, e) => {
@@ -71,7 +71,19 @@ export const register: Register = on => {
   })
 }
 
-async function open($: EngineInterface, path: string): Promise<void> {
+/**
+ * Whether the mod draws the reply itself: in the fullscreen terminal, where a plain click reaches it, and only a reply
+ * naming a Markdown file. Its own `Markdown` would skip the `CodeBlock` hooks of a fenced block, which ask the engine's
+ * drawing, and a summary's mark, so those stay the engine's.
+ */
+function isTakenOver(surface: string, isFullscreen: boolean | undefined, reply: { text: string; isSummary?: true }): boolean {
+  const isClickable = surface === 'terminal' && isFullscreen === true
+  return isClickable && reply.isSummary === undefined && reply.text.includes('.md') && !hasFence(reply.text)
+}
+
+async function open($: EngineInterface, link: string): Promise<void> {
+  const path = pathOf(link)
+  if (path === undefined) return
   const name = path.slice(path.lastIndexOf('/') + 1)
   await update($, opened, (): Opened => ({ path, name }))
   await $.ui.open({ id: PANE, title: name })
@@ -79,8 +91,11 @@ async function open($: EngineInterface, path: string): Promise<void> {
 
 /** The file laid out `columns` wide, the last one kept until the file, the width or the theme changes. */
 async function draw($: EngineInterface, file: Opened, columns: number): Promise<Drawing> {
+  const mrk = await loadRenderer($).catch(() => undefined)
+  if (mrk === undefined) {
+    return { error: 'mrk could not start.' }
+  }
   try {
-    const mrk = await loadRenderer($)
     if (columns < mrk.minColumns) {
       return { error: 'The pane is too narrow for the file.' }
     }
@@ -89,11 +104,16 @@ async function draw($: EngineInterface, file: Opened, columns: number): Promise<
       return { error: `${file.name} is larger than mrk reads.` }
     }
     const key = JSON.stringify([file.path, mtimeMs, columns, THEME])
-    if (last?.key !== key) {
-      last = { key, drawing: rendered(mrk, await readText($, file.path, size), columns) }
+    if (last?.key === key) {
+      return last.drawing
+    }
+    newestKey = key
+    const drawing = rendered(mrk, await readText($, file.path, size), columns)
+    if (newestKey === key) {
+      last = { key, drawing }
     }
 
-    return last.drawing
+    return drawing
   } catch {
     return { error: `${file.name} could not be read.` }
   }
@@ -103,15 +123,15 @@ function rendered(mrk: Renderer, markdown: string, columns: number): Drawing {
   try {
     return JSON.parse(mrk.render(markdown, columns, THEME)) as Drawing
   } catch {
-    // A panic aborts the call and may leave the instance broken: the next call starts a fresh one.
+    // A panic aborts the call and may leave the instance broken.
     isBroken = true
     return { error: 'mrk could not draw the file.' }
   }
 }
 
 async function readText($: EngineInterface, path: string, size: number): Promise<string> {
-  const offsets = Array.from({ length: Math.ceil(size / READ_BYTES) }, (_, index) => index * READ_BYTES)
-  const chunks = await Promise.all(offsets.map(offset => $.fs.read(path, { as: 'bytes', offset, length: READ_BYTES })))
+  const offsets = Array.from({ length: Math.ceil(size / MAX_BYTES_PER_READ) }, (_, index) => index * MAX_BYTES_PER_READ)
+  const chunks = await Promise.all(offsets.map(offset => $.fs.read(path, { as: 'bytes', offset, length: MAX_BYTES_PER_READ })))
   const decoded = chunks.map(({ base64 }) => Uint8Array.from(atob(base64), character => character.charCodeAt(0)))
   const bytes = new Uint8Array(decoded.reduce((total, chunk) => total + chunk.length, 0))
   decoded.reduce((at, chunk) => (bytes.set(chunk, at), at + chunk.length), 0)
@@ -128,12 +148,19 @@ async function isFile($: EngineInterface, path: string): Promise<boolean> {
   return isThere
 }
 
+/** The renderer, compiled once; a compile that failed is tried again, an instance a call broke started afresh. */
 function loadRenderer($: EngineInterface): Promise<Renderer> {
-  renderer ??= $.wasm.compile('../mrk.wasm').then(module => {
-    initSync({ module })
+  renderer ??= $.wasm.compile('../mrk.wasm').then(
+    module => {
+      initSync({ module })
 
-    return { render, minColumns: min_columns(), maxInputBytes: max_input_bytes() }
-  })
+      return { render, minColumns: min_columns(), maxInputBytes: max_input_bytes() }
+    },
+    (error: unknown) => {
+      renderer = undefined
+      throw error
+    },
+  )
   if (isBroken) {
     __wbg_reset_state()
     isBroken = false
