@@ -238,6 +238,15 @@ mod tests {
     }
 
     #[test]
+    fn a_click_url_over_vt_mermaids_limit_shows_as_source_with_its_note() {
+        let url = format!("https://x/{}", "a".repeat(vt_mermaid::MAX_URL_BYTES + 1 - "https://x/".len()));
+        let lines = lines(render(&format!("flowchart LR\n  a --> b\n  click a \"{url}\""), &test_settings()));
+
+        assert_eq!(lines[0].plain(), "mermaid: a link's URL is 2049 bytes, over the 2048 byte limit");
+        assert_eq!(lines[1].plain(), "flowchart LR");
+    }
+
+    #[test]
     fn a_clicked_node_draws_the_same_picture() {
         assert_eq!(picture_of("flowchart LR\n a --> b\n click a \"https://x\"").png, picture_of("flowchart LR\n a --> b").png);
     }
