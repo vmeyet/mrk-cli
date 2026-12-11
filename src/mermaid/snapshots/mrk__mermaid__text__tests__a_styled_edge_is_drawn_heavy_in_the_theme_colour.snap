@@ -1,6 +1,6 @@
 ---
 source: src/mermaid/text.rs
-expression: "crate::snapshot::ansi(&crate::document::Document\n{ blocks: vec![crate::document::Block::Lines(lines)] })"
+expression: ansi(lines)
 ---
 ␛[38;2;139;145;163m┌───┐␛[38;2;212;215;224m      ␛[38;2;139;145;163m┌───┐␛[0m
 ␛[38;2;139;145;163m│␛[38;2;212;215;224m A ␛[38;2;139;145;163m┝␛[38;2;138;180;248m━━━━━▸␛[38;2;139;145;163m│␛[38;2;212;215;224m B ␛[38;2;139;145;163m│␛[0m
