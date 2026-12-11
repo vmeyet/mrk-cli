@@ -8,7 +8,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 ### Changed
 
 - Mermaid as text is drawn by vt-mermaid 0.5: lines are heavy or dashed where the source's `classDef`, `style` or `linkStyle` says, in the theme's colours.
-- Without pictures, a flowchart or state diagram over 200 `classDef` classes, a styling statement listing over 200 ids, a style over 100 declarations or a node given over 50 classes shows as source with vt-mermaid's reason as the note.
+- Without pictures, a flowchart or state diagram over 200 `classDef` classes, a styling statement listing over 200 ids, a style over 100 declarations or a node given over 50 classes, and a flowchart with a `click` URL over 2048 bytes, shows as source with vt-mermaid's reason as the note.
 
 ## [0.12.0] - 2026-12-01
 

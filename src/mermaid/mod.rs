@@ -238,14 +238,6 @@ mod tests {
     }
 
     #[test]
-    fn a_node_clicked_to_a_url_over_vt_mermaids_limit_still_draws_as_text() {
-        let url = format!("https://x/{}", "a".repeat(vt_mermaid::MAX_URL_BYTES));
-        let source = format!("flowchart LR\n  a --> b\n  click a \"{url}\"\n");
-
-        assert_eq!(lines(render(&source, &test_settings())), lines(render("flowchart LR\n  a --> b\n", &test_settings())));
-    }
-
-    #[test]
     fn a_clicked_node_draws_the_same_picture() {
         assert_eq!(picture_of("flowchart LR\n a --> b\n click a \"https://x\"").png, picture_of("flowchart LR\n a --> b").png);
     }

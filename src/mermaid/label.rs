@@ -21,21 +21,13 @@ pub fn clean(source: &str) -> String {
 }
 
 /// The source for vt-mermaid, which reads emphasis, markdown strings and entities as Mermaid does: the tags it would
-/// draw as written dropped, emphasis tags kept, a `<br>` in any spelling made the one both read, a `click` line left
-/// empty since mrk never links a node and vt-mermaid refuses a diagram over a long URL. Never longer than the source,
-/// in one pass.
+/// draw as written dropped, emphasis tags kept, a `<br>` in any spelling made the one both read. Never longer than the
+/// source, in one pass.
 pub fn clean_for_text(source: &str) -> String {
-    source.split_inclusive('\n').map(cleaned_for_text).collect()
-}
-
-fn cleaned_for_text(line: &str) -> Cow<'_, str> {
-    if is_click(line) {
-        Cow::Borrowed(if line.ends_with('\n') { "\n" } else { "" })
-    } else if is_styling(line) {
-        Cow::Borrowed(line)
-    } else {
-        without_tags(line, shown_in_text)
-    }
+    source
+        .split_inclusive('\n')
+        .map(|line| if is_styling(line) { Cow::Borrowed(line) } else { without_tags(line, shown_in_text) })
+        .collect()
 }
 
 fn cleaned_line(line: &str) -> Cow<'_, str> {
@@ -46,10 +38,6 @@ fn cleaned_line(line: &str) -> Cow<'_, str> {
         Cow::Borrowed(line) => with_strings_cleaned(line),
         Cow::Owned(line) => Cow::Owned(with_strings_cleaned(&line).into_owned()),
     }
-}
-
-fn is_click(line: &str) -> bool {
-    line.trim_start().strip_prefix("click").is_some_and(|after| after.starts_with([' ', '\t']))
 }
 
 fn is_styling(line: &str) -> bool {
@@ -259,13 +247,6 @@ mod tests {
         let source = "A[\"`**bold** _it_`\"] --> B[\"a &amp; &lt;b&gt;\"]\n  style A fill:#123;\n";
 
         assert_eq!(clean_for_text(source), source);
-    }
-
-    #[test]
-    fn the_text_engine_never_sees_a_click_line() {
-        let source = "flowchart LR\n  a --> b\n  click a \"https://x\"\n\tclick b callback\n  clicked --> a\n  click\ta href \"y\"";
-
-        assert_eq!(clean_for_text(source), "flowchart LR\n  a --> b\n\n\n  clicked --> a\n");
     }
 
     #[test]
