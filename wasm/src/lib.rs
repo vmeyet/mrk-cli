@@ -21,7 +21,7 @@
 
 use std::time::Duration;
 
-use mrk::document::{Block, Deadline, Document, Settings, Span, Style, check_width};
+use mrk::document::{Block, Deadline, Document, MIN_CHOSEN_WIDTH, Settings, Span, Style, check_width};
 use mrk::markdown::{self, MAX_INPUT_BYTES};
 use mrk::sanitize;
 use mrk::theme::{self, Appearance, Theme};
@@ -44,6 +44,18 @@ extern "C" {
 #[wasm_bindgen]
 pub fn render(markdown: &str, columns: u32, theme: &str) -> String {
     render_until(markdown, columns, theme, host_now)
+}
+
+/// The narrowest `columns` `render` lays out, so a host skips the call below it.
+#[wasm_bindgen]
+pub fn min_columns() -> u32 {
+    u32::try_from(MIN_CHOSEN_WIDTH).unwrap_or(u32::MAX)
+}
+
+/// The most Markdown `render` reads, in bytes of UTF-8, so a host reads no more of a file.
+#[wasm_bindgen]
+pub fn max_input_bytes() -> u32 {
+    u32::try_from(MAX_INPUT_BYTES).unwrap_or(u32::MAX)
 }
 
 /// A clock that cannot be read counts as past every deadline.
@@ -114,7 +126,7 @@ mod tests {
 
     use std::sync::atomic::{AtomicU64, Ordering};
 
-    use mrk::document::{MAX_CHOSEN_WIDTH, MIN_CHOSEN_WIDTH};
+    use mrk::document::MAX_CHOSEN_WIDTH;
 
     use super::*;
 
@@ -195,6 +207,12 @@ mod tests {
         assert!(rendered("x", most).get("lines").is_some());
         assert_eq!(rendered("x", least - 1), json!({ "error": "19 is too narrow: 20 is the least" }));
         assert_eq!(rendered("x", most + 1), json!({ "error": "1001 is too wide: 1000 is the most" }));
+    }
+
+    #[test]
+    fn the_bounds_a_host_reads_are_the_librarys() {
+        assert_eq!(min_columns(), 20);
+        assert_eq!(max_input_bytes(), 8 * 1024 * 1024);
     }
 
     #[test]

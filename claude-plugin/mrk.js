@@ -1,5 +1,39 @@
 /* @ts-self-types="./mrk.d.ts" */
 
+export function __wbg_reset_state () {
+    __wbg_instance_id++;
+    cachedDataViewMemory0 = null;
+    cachedUint8ArrayMemory0 = null;
+    if (typeof numBytesDecoded !== 'undefined') numBytesDecoded = 0;
+    if (typeof WASM_VECTOR_LEN !== 'undefined') WASM_VECTOR_LEN = 0;
+    __wbg_reinit_scheduled = false;
+    wasmInstance = new WebAssembly.Instance(wasmModule, __wbg_get_imports());
+    wasm = wasmInstance.exports;
+    wasm.__wbindgen_start();
+}
+
+/**
+ * The most Markdown `render` reads, in bytes of UTF-8, so a host reads no more of a file.
+ * @returns {number}
+ */
+export function max_input_bytes() {
+    let ret;
+    __wbg_call_guard();
+    ret = wasm.max_input_bytes();
+    return ret >>> 0;
+}
+
+/**
+ * The narrowest `columns` `render` lays out, so a host skips the call below it.
+ * @returns {number}
+ */
+export function min_columns() {
+    let ret;
+    __wbg_call_guard();
+    ret = wasm.min_columns();
+    return ret >>> 0;
+}
+
 /**
  * Lays `markdown` out `columns` wide in `theme` (a theme name, or `dark` or `light` for mrk's own pair), as the JSON
  * the crate's doc describes.
@@ -25,6 +59,7 @@ export function render(markdown, columns, theme) {
             if (ptr0) { wasm.__wbindgen_export3(ptr0, len0 * 1, 1); }
             throw e;
         }
+        __wbg_call_guard();
         wasm.render(retptr, ptr0, len0, val3, ptr1, len1);
         var r0 = getDataViewMemory0().getInt32(retptr + 4 * 0, true);
         var r1 = getDataViewMemory0().getInt32(retptr + 4 * 1, true);
@@ -33,6 +68,7 @@ export function render(markdown, columns, theme) {
         return getStringFromWasm0(r0, r1);
     } finally {
         wasm.__wbindgen_add_to_stack_pointer(16);
+        __wbg_call_guard();
         wasm.__wbindgen_export3(deferred4_0, deferred4_1, 1);
     }
 }
@@ -57,6 +93,16 @@ function __wbg_get_imports() {
         "./mrk_bg.js": import0,
     };
 }
+
+function __wbg_call_guard() {
+    if (__wbg_reinit_scheduled) {
+        __wbg_reset_state();
+        return;
+    }
+}
+
+
+let __wbg_instance_id = 0;
 
 let cachedDataViewMemory0 = null;
 function getDataViewMemory0() {
@@ -115,6 +161,8 @@ function passStringToWasm0(arg, malloc, realloc) {
     WASM_VECTOR_LEN = offset;
     return ptr;
 }
+
+let __wbg_reinit_scheduled = false;
 
 let cachedTextDecoder = new TextDecoder('utf-8', { ignoreBOM: true });
 cachedTextDecoder.decode();

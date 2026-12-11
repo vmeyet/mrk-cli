@@ -1,0 +1,31 @@
+# 03 · Claude Code mod
+
+`claude-plugin/` is a Claude Code mod: in the fullscreen transcript, a plain click on a Markdown file a reply names opens it in a pane beside the transcript, drawn by mrk.
+It runs mrk as WebAssembly (`01-architecture.md`, WebAssembly), from the committed `mrk.wasm`, `mrk.js` and `mrk.d.ts`.
+
+## The reply
+
+- A `ui.render` hook on `AssistantMessage`, in the terminal's fullscreen transcript only, draws the reply as one `Markdown` answering its own links (`onLinkPress`, `pressableLinks`); anywhere else, and for a reply naming no Markdown file, it hands the reply to the engine unchanged.
+- Claude Code links bare paths itself and opens them in its own file pane, before a plugin hears the click, so the mod writes the paths as links first: a code span or a bare word that is a path ending in `.md` (letters, digits, `_`, `.`, `-` and `/`, absolute or relative to the session's directory, `.` and `..` folded) becomes `[path](file:///absolute/path)`, the code span kept inside the link text.
+  A bare path starts a line or follows a space, a bracket, a quote or an emphasis mark, and no word, path or extension follows it (`README.md.bak` is none).
+  Only a path to a file that is there becomes a link (`$.fs.stat`, a file found kept for the module's life, so a redraw asks nothing, one not found asked again); fenced blocks (in a quote or a list item too, closed only by a bare fence of their kind), links, URLs and autolinks stay as written.
+- The links a press answers are those it wrote and the `file:///….md` links the reply already holds, at most 256 of at most 2,048 characters; every other link keeps the surface's own behaviour.
+
+## The pane
+
+- A press keeps the file's path in `$.state` (`mrk.opened`) and opens the pane `mrk`, titled with the file's name.
+- The pane draws the file at its `bodyColumns`, as `render` lays it out in `mrk-dark` (Claude Code does not say whether its theme is light or dark): each span a `Text` with its colours, bold, italic, underline, strikethrough and dim.
+  A new width, theme, file or modification time lays it out again; otherwise the last layout is drawn.
+- Below `min_columns()` (20) the pane says it is too narrow and reads nothing; a file over `max_input_bytes()` (`markdown::MAX_INPUT_BYTES`, 8 MiB) says it is too large, read no further than its size; a file that cannot be read, or that mrk refuses, says so in one dim line. Nothing throws.
+- Every text drawn has its control characters stripped, after `sanitize`, since it quotes the file.
+- A call that throws (a panic aborts it on WebAssembly) marks the instance broken, and the next call starts a fresh one with the glue's `__wbg_reset_state` (`scripts/wasm` passes `--experimental-reset-state-function`).
+
+## What it reads
+
+The mod reads, through `$.fs`, only the Markdown file pressed, by ranges of at most 4 MiB up to its size, and stats the `.md` paths a reply names; it asks the session for its directory.
+It writes nothing but its own `$.state`, runs nothing and never reaches the network: `claude plugin validate claude-plugin` lists its calls, `$.fs.read`, `$.fs.stat`, `$.session.cwd`, `$.state`, `$.ui.open`, `$.ui.resolve` and `$.wasm.compile`.
+The rules of `02-security.md` hold for the text it draws: mrk sanitizes every span and the mod strips control characters again.
+
+## Checks
+
+`claude plugin validate claude-plugin`, `claude plugin test claude-plugin` and `tsc -p claude-plugin` run by hand after a change there, as for vt-mermaid's mod: CI has no `claude` CLI, and the engine lays the types `tsc` reads in `.claude-plugin/types/` when it loads the mod.
