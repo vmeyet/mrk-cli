@@ -2,15 +2,36 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 cargo fmt --all --check
-cargo clippy --all-targets -- -D warnings
+cargo clippy --workspace --all-targets -- -D warnings
+cargo clippy --no-default-features --all-targets -- -D warnings
 cargo test --no-default-features
-cargo test --all-targets
+cargo test --workspace --all-targets
+if rustup target list --installed | grep -q '^wasm32-unknown-unknown$'; then
+  cargo clippy -p mrk-wasm --target wasm32-unknown-unknown -- -D warnings
+else
+  echo "skipped the WebAssembly check: install it with \`rustup target add wasm32-unknown-unknown\`" >&2
+fi
+# As .github/workflows/wasm.yml, which checks it on every change: a change to the mod's committed build, or to what it is
+# built from, must leave it what `scripts/wasm` builds.
+wasm_bindgen=$(cargo metadata --format-version 1 | jq -r '.packages[] | select(.name == "wasm-bindgen") | .version')
+if [[ "$(wasm-bindgen --version 2>/dev/null)" != "wasm-bindgen $wasm_bindgen" ]]; then
+  echo "skipped the WebAssembly build check: install wasm-bindgen $wasm_bindgen with \`cargo install wasm-bindgen-cli --version $wasm_bindgen --locked\`" >&2
+elif ! docker info >/dev/null 2>&1; then
+  echo "skipped the WebAssembly build check: \`scripts/wasm\` builds in a Docker image, start Docker" >&2
+elif ! git diff --quiet origin/main -- 'claude-plugin/mrk.*' scripts/wasm src wasm Cargo.toml Cargo.lock; then
+  previous=$(shasum claude-plugin/mrk.*)
+  scripts/wasm
+  if [[ "$(shasum claude-plugin/mrk.*)" != "$previous" ]]; then
+    echo "claude-plugin/ differs from a fresh \`scripts/wasm\` build, now in its place: commit it" >&2
+    exit 1
+  fi
+fi
 cargo deny --all-features check --hide-inclusion-graph
 cargo machete
 # Dirty allowed so the check runs before a commit; CI checks a clean checkout.
 cargo publish --dry-run --locked --allow-dirty
 
-msrv=$(cargo metadata --no-deps --format-version 1 | jq -r '.packages[0].rust_version')
+msrv=$(cargo metadata --no-deps --format-version 1 | jq -r '.packages[] | select(.name == "mrk-cli") | .rust_version')
 if rustup toolchain list | grep -q "^$msrv-"; then
   cargo "+$msrv" check --all-targets --locked
   cargo "+$msrv" check --no-default-features --locked

@@ -103,7 +103,7 @@ impl std::error::Error for UsageError {}
 
 fn parse_width(raw: &str) -> Result<usize, String> {
     let width: usize = raw.parse().map_err(|_| format!("`{raw}` is not a number of columns"))?;
-    config::check_width(width)
+    mrk::document::check_width(width).map_err(|error| error.to_string())
 }
 
 /// Written whole once generated: clap_complete panics on a write error, such as a pipe closed early.

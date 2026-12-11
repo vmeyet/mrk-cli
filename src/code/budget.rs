@@ -8,6 +8,13 @@ use super::language;
 const LINE_COST_STEP: usize = 512;
 /// What the code one document highlights may cost, every block counted in reading order: past it, blocks are plain.
 const MAX_DOCUMENT_COST: usize = 256 * 1024;
+/// What one line may cost: a block is highlighted up to its first line costing more. Natively, as much as a document.
+#[cfg(not(target_family = "wasm"))]
+const MAX_LINE_COST: usize = MAX_DOCUMENT_COST;
+/// On WebAssembly syntect reads with fancy-regex and no thread can give up on a line: lines of one step, 512 bytes, which
+/// took at most 0.4 s, where a longer one took up to 1.1 s (`specs/02-security.md` rule 4).
+#[cfg(target_family = "wasm")]
+const MAX_LINE_COST: usize = 2 * LINE_COST_STEP;
 
 /// How much of the start of a block is highlighted, and what highlighting it costs its document.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -16,15 +23,14 @@ pub(crate) struct Highlighting {
     cost: usize,
 }
 
-/// The lines of `code` up to the first that costs more than a whole document may, none when no syntax is found for
-/// its language.
+/// The lines of `code` up to the first that costs more than `MAX_LINE_COST`, none when no syntax is found for its
+/// language.
 pub(crate) fn highlighting(code: &str, language: Option<&str>) -> Highlighting {
     if language.and_then(language::find).is_none() {
         return Highlighting::default();
     }
     let lines = code.split_inclusive('\n').map(|line| (line.len(), line_cost(line)));
-    let (len, cost) =
-        lines.take_while(|(_, cost)| *cost <= MAX_DOCUMENT_COST).fold((0, 0), |(len, cost), line| (len + line.0, cost + line.1));
+    let (len, cost) = lines.take_while(|(_, cost)| *cost <= MAX_LINE_COST).fold((0, 0), |(len, cost), line| (len + line.0, cost + line.1));
     Highlighting { len, cost }
 }
 
@@ -91,10 +97,17 @@ mod tests {
         assert_eq!(highlighting(&code, Some("rust")).len, code.len());
     }
 
+    /// The longest line within `MAX_LINE_COST`, newline included.
+    fn longest_fitting_line() -> String {
+        let len = (1..=MAX_LINE_COST).take_while(|&len| line_cost(&line(len)) <= MAX_LINE_COST).last().unwrap_or(0);
+        line(len)
+    }
+
     #[test]
-    fn highlighting_stops_at_the_first_line_costing_more_than_a_document_may() {
-        let (fitting, too_long) = (line(11_000), line(12_000));
-        assert!(line_cost(&fitting) <= MAX_DOCUMENT_COST && line_cost(&too_long) > MAX_DOCUMENT_COST);
+    fn highlighting_stops_at_the_first_line_costing_more_than_a_line_may() {
+        let fitting = longest_fitting_line();
+        let too_long = line(fitting.len());
+        assert!(line_cost(&fitting) <= MAX_LINE_COST && line_cost(&too_long) > MAX_LINE_COST);
         let code = format!("x\n{fitting}{too_long}y\n");
 
         assert_eq!(highlighting(&code, Some("js")).len, 2 + fitting.len());

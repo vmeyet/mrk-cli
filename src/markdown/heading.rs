@@ -128,10 +128,11 @@ mod tests {
         assert_eq!(lines[0].spans[0].style, Style::fg(MRK_DARK.palette.h1).bold());
     }
 
+    #[cfg(feature = "images")]
     #[test]
     fn a_picture_title_is_two_rows_per_line_over_its_concealed_text() {
         let document = render(TITLE, &jumbo(JumboTitle::Picture, Some(CELL)));
-        let pictures: Vec<&Picture> =
+        let pictures: Vec<&crate::document::Picture> =
             document.blocks.iter().filter_map(|block| if let Block::Picture(picture) = block { Some(picture) } else { None }).collect();
 
         assert_eq!(
@@ -145,6 +146,14 @@ mod tests {
     #[test]
     fn a_picture_title_without_a_cell_size_is_a_normal_heading() {
         let settings = jumbo(JumboTitle::Picture, None);
+
+        assert_eq!(plain(&render(TITLE, &settings)), plain(&render(TITLE, &Settings { jumbo_title: None, ..settings })));
+    }
+
+    #[cfg(not(feature = "images"))]
+    #[test]
+    fn without_images_a_picture_title_is_a_normal_heading() {
+        let settings = jumbo(JumboTitle::Picture, Some(CELL));
 
         assert_eq!(plain(&render(TITLE, &settings)), plain(&render(TITLE, &Settings { jumbo_title: None, ..settings })));
     }

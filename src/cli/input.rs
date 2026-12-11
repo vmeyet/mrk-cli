@@ -2,18 +2,18 @@ use std::io::{self, IsTerminal, Read};
 use std::path::Path;
 
 use anyhow::{Context, Result, bail};
+use mrk::markdown::MAX_INPUT_BYTES;
 use mrk::sanitize;
 
 use super::UsageError;
 
-const MAX_INPUT_BYTES: usize = 8 * 1024 * 1024;
 const USAGE_HINT: &str = "no input: name a Markdown file (mrk README.md) or pipe one in (cat notes.md | mrk)";
 
 fn read_capped(reader: impl Read, name: &str) -> Result<Vec<u8>> {
     let mut bytes = Vec::new();
     reader.take(MAX_INPUT_BYTES as u64 + 1).read_to_end(&mut bytes).with_context(|| format!("reading {name}"))?;
     if bytes.len() > MAX_INPUT_BYTES {
-        bail!("{name} is larger than 8 MiB, the most mrk reads");
+        bail!("{name} is larger than {} MiB, the most mrk reads", MAX_INPUT_BYTES / 1024 / 1024);
     }
     Ok(bytes)
 }

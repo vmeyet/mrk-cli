@@ -82,7 +82,9 @@ fn render_item<'a>(item: &'a AstNode<'a>, marker: &Marker, marker_width: usize, 
 #[cfg(test)]
 mod tests {
     use crate::document::{Block, Line, Settings, Span, Style, test_settings};
-    use crate::markdown::{plain_at, plain_with_pictures, render, styled};
+    #[cfg(feature = "images")]
+    use crate::markdown::plain_with_pictures;
+    use crate::markdown::{plain_at, render, styled};
     use crate::theme::MRK_DARK;
 
     #[test]
@@ -159,6 +161,7 @@ mod tests {
         assert_eq!(styled("3. a"), [item("3.")]);
     }
 
+    #[cfg(feature = "images")]
     #[test]
     fn an_item_opening_on_a_diagram_has_its_marker_above_the_indented_picture() {
         let plain = plain_with_pictures("- ```mermaid\n  graph LR\n    A --> B\n  ```\n- after");

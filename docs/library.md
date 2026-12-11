@@ -5,10 +5,11 @@ It turns Markdown into styled lines and PNG pictures; printing them is up to you
 
 The package is `mrk-cli` and the crate is `mrk`.
 The default `cli` feature adds the binary and `mrk::terminal`, which detects the terminal, writes a `Document` with its escape sequences and runs the pager.
-Turn it off to leave them out with their dependencies:
+The default `images` feature draws Mermaid diagrams and jumbo titles as PNG pictures, reading the system fonts; without it diagrams are box-drawing text.
+Turn `cli` off to leave the terminal out with its dependencies, keeping pictures:
 
 ```toml
-mrk-cli = { version = "0.12", default-features = false }
+mrk-cli = { version = "0.12", default-features = false, features = ["images"] }
 ```
 
 ```rust
@@ -35,13 +36,13 @@ for section in markdown::render_sections(source, &settings) {
 - `markdown::render_sections` cuts it into top-level sections, each tagged with its kind and the source lines it came from.
 - `document::highlight` restyles character ranges of a section's text, for search or word-level diffs.
 - `diff::sections` pairs the sections of two versions of a file as `Same`, `Added`, `Removed` or `Changed`, a changed pair with the char ranges of its changed words on each side, for `highlight`.
-- Set `cell` to the terminal cell size in pixels to get Mermaid diagrams as PNG pictures instead of text.
-- Mermaid layout runs on the calling thread, bounded by a per-diagram and a per-document budget, so the same input always gives the same pictures and box-drawing text; set `diagram_deadline` to stop laying diagrams out at that moment, each on a thread of its own that keeps running unseen once given up on.
+- Set `cell` to the terminal cell size in pixels to get Mermaid diagrams as PNG pictures instead of text, with the `images` feature.
+- Mermaid layout runs on the calling thread, bounded by a per-diagram and a per-document budget, so the same input always gives the same pictures and box-drawing text; set `deadline` to `Deadline::At(moment)` to stop laying diagrams out and highlighting code then, each diagram on a thread of its own that keeps running unseen once given up on, or to `Deadline::Clock { now, at }` where there are no threads nor system clock (WebAssembly): no diagram or line starts past `at` on your clock `now`.
 - Set `link_base` to a `link::LinkBase` to make relative targets clickable: `LinkBase::new("https://gitlab.com/group/project/-/merge_requests/7")` accepts only an absolute http or https URL in printable ASCII, and `/uploads/a.pdf`, `docs/x.md`, `../x`, `?q`, `#f` and `//host/x` resolve against it as a browser resolves the links of that page.
   `/a` resolves from the page's host, unless `rooted_at(prefix, root_url)` gives the root-relative targets under `prefix` a root of their own: GitLab writes uploads relative to the project, so `.rooted_at("/uploads/", "https://gitlab.com/group/project")` turns `/uploads/ab/x.pdf` into `https://gitlab.com/group/project/uploads/ab/x.pdf`, and `.rooted_at("/", …)` serves a site under a sub-path.
   Without a base they stay unclickable, their target printed after the text.
 - `Settings` is `Clone`, not `Copy`, since a `LinkBase` owns its URLs: clone it to change a field for another render.
-- Set `jumbo_title` to draw level-1 headings two rows tall: `Picture` (with `cell` set) gives a picture per line, its text in `concealed_text`; `DoubleHeight` gives `Block::DoubleHeight` lines, for terminals that draw DEC double-height lines.
+- Set `jumbo_title` to draw level-1 headings two rows tall: `Picture` (with `cell` set and the `images` feature) gives a picture per line, its text in `concealed_text`; `DoubleHeight` gives `Block::DoubleHeight` lines, for terminals that draw DEC double-height lines.
 
 ## Printing safely
 

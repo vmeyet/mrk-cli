@@ -283,6 +283,7 @@ mod tests {
         );
     }
 
+    #[cfg(feature = "images")]
     #[test]
     fn a_mermaid_section_is_its_picture_when_the_terminal_can_draw() {
         let settings = Settings { cell: Some(CELL), ..test_settings() };

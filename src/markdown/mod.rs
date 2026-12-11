@@ -20,6 +20,10 @@ use self::layout::Spacing;
 use crate::document::{Block, Document, Settings, Span, Style};
 use crate::{code, mermaid, text};
 
+/// The most Markdown a caller should hand `render`, what `mrk` reads of a file: every bound on the work is counted per
+/// document, so this one caps the document.
+pub const MAX_INPUT_BYTES: usize = 8 * 1024 * 1024;
+
 /// Renders GitHub-flavoured Markdown into a document at `settings.width`; images and links are never fetched.
 pub fn render(source: &str, settings: &Settings) -> Document {
     let blocks = layout::stack(groups(source, settings).into_iter().map(Group::stacked), Spacing::Loose);
@@ -106,7 +110,7 @@ fn plain_at(source: &str, width: usize) -> String {
 }
 
 /// `plain_at` 40 columns wide on a terminal that draws pictures.
-#[cfg(test)]
+#[cfg(all(test, feature = "images"))]
 fn plain_with_pictures(source: &str) -> String {
     let cell = Some(crate::document::CellSize { width_px: 10, height_px: 22 });
     crate::document::plain(&render(source, &Settings { width: 40, cell, ..crate::document::test_settings() }))

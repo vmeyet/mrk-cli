@@ -27,8 +27,10 @@ path = "src/main.rs"
 required-features = ["cli"]
 
 [features]
-default = ["cli"]
+default = ["cli", "images"]
 cli = ["dep:anyhow", "dep:base64", "dep:clap", "dep:clap_complete", "dep:clap_mangen", "dep:crossterm", "dep:png", "dep:roff", "dep:rustix", "dep:serde", "dep:shell-words", "dep:signal-hook", "dep:tempfile", "dep:toml"]
+# Mermaid diagrams and jumbo titles as PNG pictures, with the fonts they draw text with.
+images = ["dep:mermaid-rs-renderer", "dep:resvg", "dep:ttf-parser"]
 
 [dependencies]
 anyhow = { version = "1.0", optional = true }
@@ -38,22 +40,31 @@ clap_complete = { version = "4.5", optional = true }
 clap_mangen = { version = "0.3", optional = true }
 comrak = { version = "0.55", default-features = false }
 crossterm = { version = "0.29", features = ["use-dev-tty"], optional = true }
-mermaid-rs-renderer = { version = "0.3", default-features = false }
+mermaid-rs-renderer = { version = "0.3", default-features = false, optional = true }
 vt-mermaid = "0.5"
 png = { version = "0.18", optional = true }
-resvg = { version = "0.48", default-features = false, features = ["text", "memmap-fonts"] }
+resvg = { version = "0.48", default-features = false, features = ["text", "memmap-fonts"], optional = true }
 roff = { version = "1.1", optional = true }
 shell-words = { version = "1.1", optional = true }
 signal-hook = { version = "0.3", optional = true }
 similar = "2.7"
 serde = { version = "1.0", features = ["derive"], optional = true }
-syntect = { version = "5.3", default-features = false, features = ["parsing", "regex-onig"] }
 tempfile = { version = "3.20", optional = true }
 toml = { version = "1.1", optional = true }
-ttf-parser = { version = "0.25", default-features = false, features = ["std"] }
-two-face = { version = "0.5", default-features = false, features = ["syntect-onig"] }
+ttf-parser = { version = "0.25", default-features = false, features = ["std"], optional = true }
 unicode-segmentation = "1.13"
 unicode-width = "0.2"
+
+# Oniguruma is C, which WebAssembly cannot link: there syntect reads with fancy-regex, and two-face leaves out the
+# syntaxes fancy-regex cannot read: ARM Assembly, Hosts File, JavaScript (Babel), PowerShell, Regular Expressions
+# (Elixir), Salt State (SLS) and VimHelp.
+[target.'cfg(not(target_family = "wasm"))'.dependencies]
+syntect = { version = "5.3", default-features = false, features = ["parsing", "regex-onig"] }
+two-face = { version = "0.5", default-features = false, features = ["syntect-onig"] }
+
+[target.'cfg(target_family = "wasm")'.dependencies]
+syntect = { version = "5.3", default-features = false, features = ["parsing", "regex-fancy"] }
+two-face = { version = "0.5", default-features = false, features = ["syntect-fancy"] }
 
 [target.'cfg(unix)'.dependencies]
 rustix = { version = "1.1", features = ["fs", "process", "termios"], optional = true }
@@ -77,10 +88,21 @@ codegen-units = 1
 [profile.dist]
 inherits = "release"
 
-[lints.rust]
+# wasm/'s build for the Claude Code mod, small since every session loads it.
+[profile.wasm]
+inherits = "release"
+panic = "abort"
+
+[workspace]
+members = ["wasm"]
+
+[lints]
+workspace = true
+
+[workspace.lints.rust]
 unsafe_code = "forbid"
 
-[lints.clippy]
+[workspace.lints.clippy]
 pedantic = { level = "warn", priority = -1 }
 unwrap_used = "warn"
 expect_used = "warn"

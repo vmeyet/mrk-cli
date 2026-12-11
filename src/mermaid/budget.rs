@@ -1,11 +1,10 @@
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
-use mermaid_rs_renderer::{DiagramKind, Edge, Graph};
-
 use super::DiagramError;
-use super::catch::caught;
-use super::{kind, label};
+use super::header::header;
+use super::label;
+use super::picture::Plan;
 
 /// Mermaid blocks above this size are shown as source.
 pub const MAX_SOURCE_BYTES: usize = 64 * 1024;
@@ -25,8 +24,6 @@ pub const MAX_DOCUMENT_COST_MS: usize = 12_000;
 const MIN_COST_MS: usize = 5;
 /// The most diagrams a document lays out.
 pub const MAX_DOCUMENT_DIAGRAMS: usize = MAX_DOCUMENT_COST_MS / MIN_COST_MS;
-/// What a picture costs on top of its layout: fitting and drawing it.
-const PICTURE_COST_MS: usize = 20;
 /// What vt-mermaid's text costs on top of a graph's edges, and what a sequence costs: 990 messages across 50
 /// participants took 33 ms.
 const TEXT_COST_MS: usize = 60;
@@ -37,6 +34,7 @@ const TEXT_EDGE_COST_MS: usize = 8;
 
 /// What a diagram's layout time grows with, counted before an engine lays it out.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[cfg_attr(not(feature = "images"), expect(dead_code, reason = "only the picture engine counts links, messages and elements"))]
 pub enum Load {
     /// Nodes, edges, edge labels, subgraphs, state notes, and every edge doubling another between the same two nodes,
     /// once per earlier one: what the layered layout routes around.
@@ -84,7 +82,7 @@ impl Load {
         }
     }
 
-    fn within(self, count: usize) -> Result<usize, DiagramError> {
+    pub(super) fn within(self, count: usize) -> Result<usize, DiagramError> {
         if count > self.limit() { Err(DiagramError::OverBudget(self)) } else { Ok(self.cost_ms(count)) }
     }
 }
@@ -94,8 +92,8 @@ impl Load {
 pub struct Diagram {
     /// The source with its labels cleaned for vt-mermaid, which draws their emphasis.
     text_source: Arc<str>,
-    /// mermaid-rs-renderer's graph and what it costs as a picture, or why the picture is refused.
-    picture: Result<(Arc<Graph>, usize), DiagramError>,
+    /// What each engine's count reads of it with mermaid-rs-renderer's parse, when pictures are built in.
+    picture: Plan,
     /// What it costs as vt-mermaid's text, or why the text is refused.
     text: Result<usize, DiagramError>,
 }
@@ -107,9 +105,8 @@ impl Diagram {
         sized(source)?;
         let cleaned = label::clean(source);
         readable(&cleaned)?;
-        let graph = parsed(&cleaned);
-        let text = text_cost(&cleaned, graph.as_ref().ok());
-        let picture = graph.and_then(|graph| picture_cost(&graph).map(|cost| (Arc::new(graph), cost)));
+        let picture = Plan::new(&cleaned);
+        let text = text_cost(picture.text_edges);
         Ok(Self { text_source: label::clean_for_text(source).into(), picture, text })
     }
 
@@ -117,13 +114,11 @@ impl Diagram {
         Arc::clone(&self.text_source)
     }
 
-    /// The graph to lay out as a picture, unless its count refuses one.
-    pub fn picture_graph(&self) -> Result<Arc<Graph>, DiagramError> {
-        self.picture.as_ref().map(|(graph, _)| Arc::clone(graph)).map_err(Clone::clone)
+    pub(super) fn picture(&self) -> &Plan {
+        &self.picture
     }
 
-    /// Refuses what vt-mermaid would take too long to lay out: counted on mermaid-rs-renderer's graph when it parses
-    /// the diagram, else on a scan of the source, since vt-mermaid reads syntax mermaid-rs-renderer refuses.
+    /// Refuses what vt-mermaid would take too long to lay out.
     pub fn admit_text(&self) -> Result<(), DiagramError> {
         self.text.as_ref().map(|_| ()).map_err(Clone::clone)
     }
@@ -131,7 +126,7 @@ impl Diagram {
     /// What drawing it costs its document: as a picture when pictures are drawn and its count allows one, else as
     /// text; at least `MIN_COST_MS`, even when both counts refuse it, since parsing it took time.
     pub fn cost(&self, pictures: bool) -> usize {
-        let picture = self.picture.as_ref().ok().filter(|_| pictures).map(|(_, cost)| cost + PICTURE_COST_MS);
+        let picture = self.picture.cost.filter(|_| pictures);
         picture.or_else(|| self.text.as_ref().ok().copied()).map_or(MIN_COST_MS, |cost| cost.max(MIN_COST_MS))
     }
 }
@@ -170,14 +165,6 @@ impl Allowance {
     }
 }
 
-fn parsed(source: &str) -> Result<Graph, DiagramError> {
-    if !kind::is_known(source) {
-        return Err(DiagramError::UnknownKind);
-    }
-    let parsed = caught(|| mermaid_rs_renderer::parse_mermaid_strict(source))?.map_err(|error| DiagramError::invalid(&error))?;
-    Ok(parsed.graph)
-}
-
 fn sized(source: &str) -> Result<(), DiagramError> {
     if source.len() > MAX_SOURCE_BYTES { Err(DiagramError::Oversized) } else { Ok(()) }
 }
@@ -186,65 +173,17 @@ fn readable(source: &str) -> Result<(), DiagramError> {
     Load::Lanes.within(scanned_lanes(source)).map(|_| ())
 }
 
-fn picture_cost(graph: &Graph) -> Result<usize, DiagramError> {
-    let (load, count) = picture_load(graph);
-    load.within(count)
-}
-
 /// vt-mermaid spends nearly all its time routing the edges of a graph kind, draws a sequence row after row, and refuses
 /// any other kind at once.
-fn text_cost(source: &str, graph: Option<&Graph>) -> Result<usize, DiagramError> {
-    let edges = graph.map_or_else(|| scanned_edges(source), graph_edges);
+fn text_cost(edges: Option<usize>) -> Result<usize, DiagramError> {
     edges.map_or(Ok(MIN_COST_MS), |edges| Load::Edges.within(edges))
 }
 
-fn picture_load(graph: &Graph) -> (Load, usize) {
-    let shapes = graph.nodes.len() + graph.edges.len() + graph.subgraphs.len();
-    match graph.kind {
-        DiagramKind::Flowchart
-        | DiagramKind::Class
-        | DiagramKind::State
-        | DiagramKind::Er
-        | DiagramKind::Requirement
-        | DiagramKind::Architecture => (Load::Links, shapes + labels(&graph.edges) + doublings(&graph.edges) + graph.state_notes.len()),
-        DiagramKind::Sequence | DiagramKind::ZenUML => {
-            (Load::Messages, graph.nodes.len() + graph.edges.len() + graph.sequence_notes.len() + frame_parts(graph))
-        }
-        _ => (Load::Elements, shapes + graph.gitgraph.commits.len() + graph.c4.shapes.len() + graph.c4.rels.len() + chart_marks(graph)),
-    }
-}
-
-/// Each part of a sequence frame: an `alt` with one `else` is two.
-fn frame_parts(graph: &Graph) -> usize {
-    graph.sequence_frames.iter().map(|frame| frame.sections.len()).sum()
-}
-
-/// What the chart parsers keep outside the nodes: pie slices, timeline periods and their events, and xy chart
-/// categories, series and their values.
-fn chart_marks(graph: &Graph) -> usize {
-    let timeline: usize = graph.timeline.events.iter().map(|period| 1 + period.events.len()).sum();
-    let series: usize = graph.xychart.series.iter().map(|series| 1 + series.values.len()).sum();
-    graph.pie_slices.len() + timeline + graph.xychart.x_axis_categories.len() + series
-}
-
-/// The edges vt-mermaid routes: those of a graph kind, none for a sequence, `None` for a kind it does not draw.
-fn graph_edges(graph: &Graph) -> Option<usize> {
-    match graph.kind {
-        DiagramKind::Flowchart
-        | DiagramKind::Class
-        | DiagramKind::State
-        | DiagramKind::Er
-        | DiagramKind::Block
-        | DiagramKind::Architecture => Some(graph.edges.len()),
-        DiagramKind::Sequence => Some(0),
-        _ => None,
-    }
-}
-
-/// The edges vt-mermaid routes as `graph_edges` counts them, the keyword read by prefix with case ignored, so the
-/// count covers every source vt-mermaid reads as that kind.
-fn scanned_edges(source: &str) -> Option<usize> {
-    let keyword = kind::header(source)?.to_ascii_lowercase();
+/// The edges vt-mermaid routes, scanned from the source: those of a graph kind, `a & b --> c` two, none for a sequence,
+/// `None` for a kind it does not draw; the keyword read by prefix with case ignored, so the count covers every source
+/// vt-mermaid reads as that kind.
+pub(super) fn scanned_edges(source: &str) -> Option<usize> {
+    let keyword = header(source)?.to_ascii_lowercase();
     let opens_on = |kinds: &[&str]| kinds.iter().any(|kind| keyword.starts_with(kind));
     if opens_on(&["sequencediagram"]) {
         return Some(0);
@@ -263,7 +202,7 @@ fn scanned_edges(source: &str) -> Option<usize> {
 /// the square of the lanes: a scan counts the names first, those a message or a declaration gives, `participant A as Alice` being `A`
 /// and a git graph starting on `main`.
 fn scanned_lanes(source: &str) -> usize {
-    let keyword = kind::header(source).and_then(|header| header.split_whitespace().next()).unwrap_or_default().to_ascii_lowercase();
+    let keyword = header(source).and_then(|header| header.split_whitespace().next()).unwrap_or_default().to_ascii_lowercase();
     let names: HashSet<String> = if keyword.starts_with("sequencediagram") {
         statements(source).skip(1).flat_map(|statement| participants(&statement)).collect()
     } else if keyword.starts_with("gitgraph") {
@@ -324,24 +263,6 @@ fn statements(source: &str) -> impl Iterator<Item = String> {
     statements.into_iter()
 }
 
-fn labels(edges: &[Edge]) -> usize {
-    edges.iter().flat_map(|edge| [&edge.label, &edge.start_label, &edge.end_label]).filter(|label| label.is_some()).count()
-}
-
-/// Edges between the same two nodes route and label around each other, so each costs one more per edge before it.
-fn doublings(edges: &[Edge]) -> usize {
-    let mut seen: HashMap<(&str, &str), usize> = HashMap::new();
-    edges
-        .iter()
-        .map(|edge| {
-            let pair = if edge.from <= edge.to { (edge.from.as_str(), edge.to.as_str()) } else { (edge.to.as_str(), edge.from.as_str()) };
-            let earlier = seen.entry(pair).or_default();
-            *earlier += 1;
-            *earlier - 1
-        })
-        .sum()
-}
-
 #[cfg(test)]
 mod tests {
     #![allow(clippy::unwrap_used, clippy::expect_used)]
@@ -370,18 +291,6 @@ mod tests {
         format!("gitGraph\n{}", (1..count).map(|index| format!("  branch b{index}\n  commit\n")).collect::<String>())
     }
 
-    fn graph(source: &str) -> Graph {
-        mermaid_rs_renderer::parse_mermaid(source).unwrap().graph
-    }
-
-    fn load_of(source: &str) -> (Load, usize) {
-        picture_load(&graph(source))
-    }
-
-    fn picture_graph(source: &str) -> Result<Arc<Graph>, DiagramError> {
-        Diagram::new(source)?.picture_graph()
-    }
-
     fn admit_text(source: &str) -> Result<(), DiagramError> {
         Diagram::new(source)?.admit_text()
     }
@@ -398,7 +307,8 @@ mod tests {
     fn a_diagram_costs_what_the_engine_that_draws_it_counts() {
         let flowchart = chain(40, "a");
 
-        assert_eq!(cost(&flowchart, true), Load::Links.cost_ms(41 + 40) + PICTURE_COST_MS);
+        #[cfg(feature = "images")]
+        assert_eq!(cost(&flowchart, true), Load::Links.cost_ms(41 + 40) + crate::mermaid::picture::PICTURE_COST_MS);
         assert_eq!(cost(&flowchart, false), Load::Edges.cost_ms(40));
         assert_eq!(cost(&format!("sequenceDiagram\n{}", "  a ->> b: hi\n".repeat(1000)), false), TEXT_COST_MS);
         assert_eq!(cost("pie\n  \"a\" : 1", false), MIN_COST_MS);
@@ -469,87 +379,12 @@ mod tests {
     }
 
     #[test]
-    fn invalid_source_is_an_error() {
-        assert!(matches!(picture_graph("graph TD\n  A -->"), Err(DiagramError::Invalid(_))));
-    }
-
-    #[test]
-    fn a_kind_mrk_does_not_know_never_reaches_the_picture_parser() {
-        assert_eq!(picture_graph("roadmap-beta\n  step one").err(), Some(DiagramError::UnknownKind));
-        assert_eq!(picture_graph("hello").err(), Some(DiagramError::UnknownKind));
-        assert_eq!(picture_graph("blocks-beta\n  a").err(), Some(DiagramError::UnknownKind));
-    }
-
-    #[test]
-    fn a_parser_panic_is_a_crash_costing_what_the_text_counts() {
-        let panicking = "architecture-beta\n group )g(cloud)[G]";
-
-        assert_eq!(picture_graph(panicking).unwrap_err(), DiagramError::Crashed);
-        assert_eq!(cost(panicking, true), Load::Edges.cost_ms(0));
-    }
-
-    #[test]
     fn oversized_source_is_refused_before_parsing() {
         assert_eq!(sized(&"%%\n".repeat(MAX_SOURCE_BYTES)), Err(DiagramError::Oversized));
     }
 
     #[test]
-    fn nodes_edges_labels_subgraphs_and_doubled_edges_are_links() {
-        assert_eq!(load_of("graph TD\n  a --> b\n  b --> c"), (Load::Links, 3 + 2));
-        assert_eq!(load_of("graph TD\n  a -->|yes| b"), (Load::Links, 2 + 1 + 1));
-        assert_eq!(load_of("graph TD\n  subgraph s\n  a --> b\n  end"), (Load::Links, 2 + 1 + 1));
-        assert_eq!(load_of("graph TD\n  a --> b\n  b --> a\n  a --> b"), (Load::Links, 2 + 3 + (1 + 2)));
-        assert_eq!(load_of("graph TD\n  a & b --> c & d"), (Load::Links, 4 + 4));
-        assert_eq!(load_of("classDiagram\n  A --> B").0, Load::Links);
-    }
-
-    #[test]
-    fn each_kind_counts_what_its_layout_grows_with() {
-        assert_eq!(load_of("sequenceDiagram\n  a ->> b: hi\n  b ->> a: ho\n  note over a: x"), (Load::Messages, 2 + 2 + 1));
-        assert_eq!(load_of("pie\n  \"a\" : 1").0, Load::Elements);
-        assert_eq!(load_of("packet-beta\n  0-15: \"Source\"").0, Load::Elements);
-        assert_eq!(load_of("gitGraph\n  commit\n  commit"), (Load::Elements, 2));
-    }
-
-    #[test]
-    fn what_a_parser_keeps_outside_nodes_and_edges_counts_too() {
-        assert_eq!(load_of("pie\n  \"a\" : 1\n  \"b\" : 2"), (Load::Elements, 2));
-        assert_eq!(load_of("timeline\n  2001 : a : b\n  2002 : c"), (Load::Elements, 2 + 3));
-        assert_eq!(load_of("xychart-beta\n  x-axis [a, b]\n  bar [1, 2]\n  line [3, 4]"), (Load::Elements, 2 + 2 * (1 + 2)));
-        assert_eq!(load_of("sequenceDiagram\n  alt x\n  a ->> b: hi\n  else y\n  a ->> b: ho\n  end"), (Load::Messages, 2 + 2 + 2));
-        assert_eq!(load_of("stateDiagram-v2\n  a --> b\n  note right of a : n\n  note left of b : m"), (Load::Links, 2 + 1 + 2));
-    }
-
-    #[test]
-    fn a_chart_over_its_count_is_refused_as_a_picture() {
-        let pie = format!("pie\n{}", (0..=MAX_ELEMENTS).map(|index| format!("  \"s{index}\" : 1\n")).collect::<String>());
-
-        assert_eq!(picture_graph(&pie).err(), Some(DiagramError::OverBudget(Load::Elements)));
-    }
-
-    #[test]
-    fn a_diagram_at_its_limit_passes_and_one_more_is_refused() {
-        assert!(picture_graph(&chain(MAX_LINKS / 2 - 1, "n")).is_ok());
-        assert_eq!(picture_graph(&chain(MAX_LINKS / 2 + 1, "n")).unwrap_err(), DiagramError::OverBudget(Load::Links));
-    }
-
-    #[test]
-    fn parallel_labelled_edges_exhaust_the_budget_quickly() {
-        let parallel = edges(30, |_| "a -->|again| b".to_owned());
-
-        assert_eq!(load_of(&parallel), (Load::Links, 2 + 30 + 30 + (0..30).sum::<usize>()));
-        assert_eq!(picture_graph(&parallel).unwrap_err(), DiagramError::OverBudget(Load::Links));
-    }
-
-    #[test]
-    fn the_text_engine_counts_the_parsed_edges_of_a_graph_kind() {
-        assert_eq!(graph_edges(&graph("graph TD\n  a --> b --> c\n  d; e")), Some(2));
-        assert_eq!(graph_edges(&graph("graph TD\n  a & b & c --> d & e & f")), Some(9));
-        assert_eq!(graph_edges(&graph("erDiagram\n  A ||--o{ B : has")), Some(1));
-        assert_eq!(graph_edges(&graph("block-beta\n  a b c\n  a --> b\n  b --> c")), Some(2));
-        assert_eq!(graph_edges(&graph("architecture-beta\n  service a(server)[A]\n  service b(disk)[B]\n  a:R --> L:b")), Some(1));
-        assert_eq!(graph_edges(&graph("sequenceDiagram\n  a ->> b: hi")), Some(0));
-        assert_eq!(graph_edges(&graph("pie\n  \"a\" : 1")), None);
+    fn a_graph_at_the_edge_limit_passes_the_text_gate_and_one_more_is_refused() {
         assert_eq!(admit_text(&chain(MAX_EDGES, "n")), Ok(()));
         assert_eq!(admit_text(&chain(MAX_EDGES + 1, "n")), Err(DiagramError::OverBudget(Load::Edges)));
     }
@@ -583,14 +418,6 @@ mod tests {
     }
 
     #[test]
-    fn fanned_out_edges_hidden_on_one_line_are_refused_by_both_engines() {
-        let fanned = edges(17, |index| format!("a{index} & b{index} & c{index} --> d{index} & e{index} & f{index}"));
-
-        assert_eq!(picture_graph(&fanned).unwrap_err(), DiagramError::OverBudget(Load::Links));
-        assert_eq!(admit_text(&fanned), Err(DiagramError::OverBudget(Load::Edges)));
-    }
-
-    #[test]
     fn lanes_over_the_limit_are_refused_before_parsing() {
         fn declared(count: usize) -> String {
             format!("sequenceDiagram\n{}", (0..count).map(|index| format!("  actor p{index} as Person {index}\n")).collect::<String>())
@@ -618,5 +445,55 @@ mod tests {
     #[test]
     fn syntax_mermaid_rs_renderer_refuses_passes_the_text_gate() {
         assert_eq!(admit_text("classDiagram\n  class Shape {\n    <<interface>>\n    +area() double\n  }"), Ok(()));
+    }
+
+    #[cfg(feature = "images")]
+    mod pictures {
+        use super::*;
+
+        fn picture_graph(source: &str) -> Result<(), DiagramError> {
+            Diagram::new(source)?.picture().graph().map(|_| ())
+        }
+
+        #[test]
+        fn invalid_source_is_an_error() {
+            assert!(matches!(picture_graph("graph TD\n  A -->"), Err(DiagramError::Invalid(_))));
+        }
+
+        #[test]
+        fn a_kind_mrk_does_not_know_never_reaches_the_picture_parser() {
+            assert_eq!(picture_graph("roadmap-beta\n  step one").err(), Some(DiagramError::UnknownKind));
+            assert_eq!(picture_graph("hello").err(), Some(DiagramError::UnknownKind));
+            assert_eq!(picture_graph("blocks-beta\n  a").err(), Some(DiagramError::UnknownKind));
+        }
+
+        #[test]
+        fn a_parser_panic_is_a_crash_costing_what_the_text_counts() {
+            let panicking = "architecture-beta\n group )g(cloud)[G]";
+
+            assert_eq!(picture_graph(panicking).unwrap_err(), DiagramError::Crashed);
+            assert_eq!(cost(panicking, true), Load::Edges.cost_ms(0));
+        }
+
+        #[test]
+        fn a_chart_over_its_count_is_refused_as_a_picture() {
+            let pie = format!("pie\n{}", (0..=MAX_ELEMENTS).map(|index| format!("  \"s{index}\" : 1\n")).collect::<String>());
+
+            assert_eq!(picture_graph(&pie).err(), Some(DiagramError::OverBudget(Load::Elements)));
+        }
+
+        #[test]
+        fn a_diagram_at_its_limit_passes_and_one_more_is_refused() {
+            assert!(picture_graph(&chain(MAX_LINKS / 2 - 1, "n")).is_ok());
+            assert_eq!(picture_graph(&chain(MAX_LINKS / 2 + 1, "n")).unwrap_err(), DiagramError::OverBudget(Load::Links));
+        }
+
+        #[test]
+        fn fanned_out_edges_hidden_on_one_line_are_refused_by_both_engines() {
+            let fanned = edges(17, |index| format!("a{index} & b{index} & c{index} --> d{index} & e{index} & f{index}"));
+
+            assert_eq!(picture_graph(&fanned).unwrap_err(), DiagramError::OverBudget(Load::Links));
+            assert_eq!(admit_text(&fanned), Err(DiagramError::OverBudget(Load::Edges)));
+        }
     }
 }

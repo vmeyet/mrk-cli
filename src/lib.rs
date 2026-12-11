@@ -24,6 +24,7 @@ pub mod document;
 pub mod link;
 pub mod markdown;
 pub mod mermaid;
+#[cfg_attr(not(feature = "images"), path = "raster/off.rs")]
 mod raster;
 pub mod sanitize;
 #[cfg(all(test, feature = "cli"))]

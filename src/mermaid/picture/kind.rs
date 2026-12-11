@@ -1,3 +1,5 @@
+use crate::mermaid::header::header;
+
 const KINDS: [(&str, &str); 29] = [
     ("graph", "flowchart"),
     ("flowchart", "flowchart"),
@@ -51,18 +53,6 @@ fn named(source: &str) -> Option<&'static str> {
 fn opens_on(header: &str, keyword: &str) -> bool {
     let Some(rest) = header.get(keyword.len()..) else { return false };
     header[..keyword.len()].eq_ignore_ascii_case(keyword) && !rest.starts_with(|character: char| character.is_ascii_alphanumeric())
-}
-
-/// The line that opens the diagram, after any front matter and comment.
-pub(super) fn header(source: &str) -> Option<&str> {
-    let body = skip_front_matter(source);
-    body.lines().map(str::trim).find(|line| !line.is_empty() && !line.starts_with("%%"))
-}
-
-fn skip_front_matter(source: &str) -> &str {
-    let trimmed = source.trim_start();
-    let Some(rest) = trimmed.strip_prefix("---") else { return source };
-    rest.split_once("\n---").map_or(source, |(_, body)| body)
 }
 
 #[cfg(test)]

@@ -4,20 +4,22 @@ use std::time::Instant;
 
 use super::DiagramError;
 use super::catch::caught;
+use crate::document::Deadline;
 
 /// The renderers recurse over the diagram; a stack this deep outlasts any nesting the budget lets through.
 const STACK_BYTES: usize = 64 * 1024 * 1024;
 
-/// `render` with its panics caught: on this thread without a deadline, else on a thread of its own given up at it,
-/// or never started once it has passed.
+/// `render` with its panics caught, never started once its deadline has passed: on this thread, unless the deadline is
+/// a moment, then on a thread of its own given up at it.
 /// A renderer cannot be stopped, so a thread given up on runs to its end unseen and its result is dropped.
 pub fn run<T: Send + 'static>(
-    deadline: Option<Instant>,
+    deadline: Option<Deadline>,
     render: impl FnOnce() -> Result<T, DiagramError> + Send + 'static,
 ) -> Result<T, DiagramError> {
     match deadline {
-        None => caught(render)?,
-        Some(deadline) => within(deadline, render),
+        Some(deadline) if deadline.has_passed() => Err(DiagramError::OutOfTime),
+        Some(Deadline::At(deadline)) => within(deadline, render),
+        None | Some(Deadline::Clock { .. }) => caught(render)?,
     }
 }
 
@@ -25,9 +27,6 @@ fn within<T: Send + 'static>(
     deadline: Instant,
     render: impl FnOnce() -> Result<T, DiagramError> + Send + 'static,
 ) -> Result<T, DiagramError> {
-    if Instant::now() >= deadline {
-        return Err(DiagramError::OutOfTime);
-    }
     let (sender, receiver) = mpsc::channel();
     thread::Builder::new()
         .name("mermaid".to_owned())
@@ -50,8 +49,16 @@ mod tests {
 
     use super::*;
 
-    fn ample() -> Instant {
-        Instant::now() + Duration::from_secs(60)
+    fn ample() -> Deadline {
+        Deadline::At(Instant::now() + Duration::from_secs(60))
+    }
+
+    fn clock_at(seconds: u64) -> Duration {
+        Duration::from_secs(seconds)
+    }
+
+    fn on_the_clock(at: Duration) -> Deadline {
+        Deadline::Clock { now: || clock_at(5), at }
     }
 
     #[test]
@@ -74,7 +81,7 @@ mod tests {
     fn a_render_past_the_deadline_is_given_up() {
         let (release, blocked) = mpsc::channel::<()>();
 
-        let soon = Some(Instant::now() + Duration::from_millis(10));
+        let soon = Some(Deadline::At(Instant::now() + Duration::from_millis(10)));
 
         assert_eq!(run(soon, move || blocked.recv().map_err(|_| DiagramError::Empty)), Err(DiagramError::TimedOut));
         drop(release);
@@ -82,12 +89,20 @@ mod tests {
 
     #[test]
     fn a_deadline_already_past_starts_nothing() {
-        assert_eq!(run(Some(Instant::now()), || -> Result<(), _> { unreachable!("started") }), Err(DiagramError::OutOfTime));
+        assert_eq!(run(Some(Deadline::At(Instant::now())), || -> Result<(), _> { unreachable!("started") }), Err(DiagramError::OutOfTime));
+    }
+
+    #[test]
+    fn on_a_clock_a_render_runs_on_the_calling_thread_until_the_deadline_then_none_starts() {
+        let caller = thread::current().id();
+
+        assert_eq!(run(Some(on_the_clock(clock_at(6))), move || Ok(thread::current().id() == caller)), Ok(true));
+        assert_eq!(run(Some(on_the_clock(clock_at(5))), || -> Result<(), _> { unreachable!("started") }), Err(DiagramError::OutOfTime));
     }
 
     #[test]
     fn a_panicking_render_is_a_crash_with_or_without_a_deadline() {
-        for deadline in [None, Some(ample())] {
+        for deadline in [None, Some(ample()), Some(on_the_clock(clock_at(6)))] {
             assert_eq!(run(deadline, || -> Result<(), _> { panic!("boom") }), Err(DiagramError::Crashed));
         }
     }

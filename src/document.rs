@@ -1,6 +1,7 @@
+use std::fmt;
 use std::ops::Range;
 use std::sync::Arc;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use crate::link::LinkBase;
 use crate::sanitize;
@@ -11,7 +12,7 @@ pub struct Rgb(pub u8, pub u8, pub u8);
 
 impl Rgb {
     /// `#rrggbb`, as SVG and CSS write a colour.
-    pub(crate) fn hex(self) -> String {
+    pub fn hex(self) -> String {
         format!("#{:02x}{:02x}{:02x}", self.0, self.1, self.2)
     }
 
@@ -210,9 +211,77 @@ pub enum JumboTitle {
     DoubleHeight,
 }
 
+/// When diagrams stop being laid out and code stops being highlighted.
+#[derive(Clone, Copy, Debug)]
+#[non_exhaustive]
+pub enum Deadline {
+    /// That moment: each diagram runs on a thread of its own, given up on then.
+    At(Instant),
+    /// `at` on the clock `now` reads, for a target with neither threads nor a system clock (WebAssembly): a diagram
+    /// starts only before it, then runs to its end on the calling thread.
+    Clock { now: fn() -> Duration, at: Duration },
+}
+
+impl Deadline {
+    pub fn has_passed(self) -> bool {
+        match self {
+            Self::At(at) => Instant::now() >= at,
+            Self::Clock { now, at } => now() >= at,
+        }
+    }
+}
+
+/// Two clocks are the same when they are the same function.
+impl PartialEq for Deadline {
+    fn eq(&self, other: &Self) -> bool {
+        match (self, other) {
+            (Self::At(one), Self::At(another)) => one == another,
+            (Self::Clock { now, at }, Self::Clock { now: other_now, at: other_at }) => {
+                std::ptr::fn_addr_eq(*now, *other_now) && at == other_at
+            }
+            _ => false,
+        }
+    }
+}
+
+impl Eq for Deadline {}
+
 /// The narrowest width the renderers lay out at: a code panel needs its padding, its continuation marker and a wide
 /// grapheme side by side. A narrower `Settings::width` is laid out this wide.
 pub const MIN_WIDTH: usize = 8;
+
+/// The narrowest width a person may choose, `mrk --width`'s lower bound and the wasm build's.
+pub const MIN_CHOSEN_WIDTH: usize = 20;
+/// Wider than any window (a 4K screen in a 6-pixel font is about 640 columns): it only refuses absurd widths, such as
+/// one whose padding would overflow.
+pub const MAX_CHOSEN_WIDTH: usize = 1000;
+
+/// Why a chosen width is refused.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum WidthError {
+    TooNarrow(usize),
+    TooWide(usize),
+}
+
+impl fmt::Display for WidthError {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::TooNarrow(width) => write!(formatter, "{width} is too narrow: {MIN_CHOSEN_WIDTH} is the least"),
+            Self::TooWide(width) => write!(formatter, "{width} is too wide: {MAX_CHOSEN_WIDTH} is the most"),
+        }
+    }
+}
+
+impl std::error::Error for WidthError {}
+
+/// The width when it lies within `MIN_CHOSEN_WIDTH..=MAX_CHOSEN_WIDTH`, else why not.
+pub fn check_width(width: usize) -> Result<usize, WidthError> {
+    match width {
+        ..MIN_CHOSEN_WIDTH => Err(WidthError::TooNarrow(width)),
+        MIN_CHOSEN_WIDTH..=MAX_CHOSEN_WIDTH => Ok(width),
+        _ => Err(WidthError::TooWide(width)),
+    }
+}
 
 #[derive(Clone, Debug, PartialEq)]
 #[non_exhaustive]
@@ -226,24 +295,16 @@ pub struct Settings {
     /// What a relative link target (`docs/x.md`, `/uploads/a.pdf`) resolves against, so it can be clicked; `None`
     /// leaves it unclickable, its target printed after its text.
     pub link_base: Option<LinkBase>,
-    /// When diagrams stop being laid out: each runs on a thread of its own, given up on at that moment, and those
-    /// left show as source. `None` lays every diagram out on the calling thread, bounded by the diagram budget alone.
-    pub diagram_deadline: Option<Instant>,
+    /// When diagrams stop being laid out, those left showing as source, and code stops being highlighted, the rest
+    /// plain. `None` lays every diagram out on the calling thread, bounded like highlighting by its budget alone.
+    pub deadline: Option<Deadline>,
 }
 
 /// 80 columns of `mrk-dark` text: no pictures, links not clickable (their target printed after them), no jumbo title, no
-/// link base, no diagram deadline.
+/// link base, no deadline.
 impl Default for Settings {
     fn default() -> Self {
-        Self {
-            width: 80,
-            theme: crate::theme::MRK_DARK,
-            cell: None,
-            hyperlinks: false,
-            jumbo_title: None,
-            link_base: None,
-            diagram_deadline: None,
-        }
+        Self { width: 80, theme: crate::theme::MRK_DARK, cell: None, hyperlinks: false, jumbo_title: None, link_base: None, deadline: None }
     }
 }
 
@@ -341,6 +402,16 @@ mod tests {
     #![allow(clippy::single_range_in_vec_init)]
 
     use super::*;
+
+    #[test]
+    fn a_chosen_width_is_kept_only_between_the_bounds() {
+        assert_eq!(check_width(MIN_CHOSEN_WIDTH), Ok(MIN_CHOSEN_WIDTH));
+        assert_eq!(check_width(MAX_CHOSEN_WIDTH), Ok(MAX_CHOSEN_WIDTH));
+        assert_eq!(check_width(MIN_CHOSEN_WIDTH - 1), Err(WidthError::TooNarrow(19)));
+        assert_eq!(WidthError::TooNarrow(19).to_string(), "19 is too narrow: 20 is the least");
+        assert_eq!(check_width(usize::MAX), Err(WidthError::TooWide(usize::MAX)));
+        assert_eq!(WidthError::TooWide(1001).to_string(), "1001 is too wide: 1000 is the most");
+    }
 
     const RED: Rgb = Rgb(255, 0, 0);
 

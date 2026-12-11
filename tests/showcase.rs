@@ -1,10 +1,9 @@
 #![allow(clippy::unwrap_used)]
 
-use mrk::document::{Block, CellSize, Settings, plain};
+use mrk::document::{Block, Settings, plain};
 use mrk::markdown;
 
 const SHOWCASE: &str = include_str!("fixtures/showcase.md");
-const CELL: CellSize = CellSize { width_px: 10, height_px: 22 };
 
 fn test_settings() -> Settings {
     let mut settings = Settings::default();
@@ -29,10 +28,11 @@ fn the_showcase_renders_as_text_without_pictures() {
     insta::assert_snapshot!(plain(&markdown::render(SHOWCASE, &test_settings())));
 }
 
+#[cfg(feature = "images")]
 #[test]
 fn the_showcase_draws_both_diagrams_as_pictures_when_the_terminal_can() {
     let mut settings = test_settings();
-    settings.cell = Some(CELL);
+    settings.cell = Some(mrk::document::CellSize { width_px: 10, height_px: 22 });
 
     let pictures: Vec<_> = markdown::render(SHOWCASE, &settings)
         .blocks
