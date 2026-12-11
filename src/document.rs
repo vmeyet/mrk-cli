@@ -301,7 +301,7 @@ pub struct Settings {
 }
 
 /// 80 columns of `mrk-dark` text: no pictures, links not clickable (their target printed after them), no jumbo title, no
-/// link base, no diagram deadline.
+/// link base, no deadline.
 impl Default for Settings {
     fn default() -> Self {
         Self { width: 80, theme: crate::theme::MRK_DARK, cell: None, hyperlinks: false, jumbo_title: None, link_base: None, deadline: None }

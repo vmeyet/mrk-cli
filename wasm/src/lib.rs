@@ -1,9 +1,9 @@
 //! mrk built for WebAssembly: [`render`] lays Markdown out as mrk prints it and hands it back as JSON.
 //!
-//! A document is its rows, top to bottom, each a list of runs: text with one style.
+//! A document is its lines, top to bottom, each a list of spans: text with one style.
 //!
 //! ```json
-//! { "rows": [[{ "text": "Notes", "fg": "#c4a7e7", "bold": true }]] }
+//! { "lines": [[{ "text": "Notes", "fg": "#c4a7e7", "bold": true }]] }
 //! ```
 //!
 //! `fg` and `bg` are `#rrggbb`, absent for the default colours; `bold`, `italic`, `underline`, `strike` and `dim` are
@@ -14,6 +14,10 @@
 //!
 //! Every text passed `sanitize::text`; it still quotes the Markdown, which is untrusted: strip control characters
 //! before it reaches a terminal.
+//!
+//! Built with `panic = "abort"`, a panic in a renderer ends the call as a thrown error instead of the fallback the
+//! native build gives: instantiate the module again after any error it throws. Load it with `initSync`, handing it the
+//! compiled `mrk.wasm`.
 
 use std::time::Duration;
 
@@ -49,7 +53,7 @@ fn host_now() -> Duration {
 
 fn render_until(markdown: &str, columns: u32, theme: &str, now: fn() -> Duration) -> String {
     match settings(markdown, columns, theme, now) {
-        Ok(settings) => rows(&markdown::render(markdown, &settings)),
+        Ok(settings) => lines(&markdown::render(markdown, &settings)),
         Err(error) => json!({ "error": error }),
     }
     .to_string()
@@ -79,20 +83,20 @@ fn theme_named(theme: &str) -> Result<Theme, String> {
     }
 }
 
-fn rows(document: &Document) -> Value {
-    let rows: Vec<Vec<Value>> =
-        document.blocks.iter().flat_map(Block::lines).map(|line| line.spans.iter().filter_map(run).collect()).collect();
-    json!({ "rows": rows })
+fn lines(document: &Document) -> Value {
+    let lines: Vec<Vec<Value>> =
+        document.blocks.iter().flat_map(Block::lines).map(|line| line.spans.iter().filter_map(span).collect()).collect();
+    json!({ "lines": lines })
 }
 
-fn run(span: &Span) -> Option<Value> {
+fn span(span: &Span) -> Option<Value> {
     let text = sanitize::text(&span.text);
     if text.is_empty() {
         return None;
     }
-    let mut run = Map::from_iter([("text".to_owned(), Value::String(text))]);
-    run.extend(style_fields(span.style));
-    Some(Value::Object(run))
+    let mut fields = Map::from_iter([("text".to_owned(), Value::String(text))]);
+    fields.extend(style_fields(span.style));
+    Some(Value::Object(fields))
 }
 
 /// The style's colours and the effects it sets, leaving out what it does not.
@@ -134,44 +138,44 @@ mod tests {
     }
 
     fn texts(rendered: &Value) -> Vec<String> {
-        let row = |row: &Value| row.as_array().unwrap().iter().map(|run| run["text"].as_str().unwrap()).collect::<String>();
-        rendered["rows"].as_array().unwrap().iter().map(row).collect()
+        let line = |line: &Value| line.as_array().unwrap().iter().map(|span| span["text"].as_str().unwrap()).collect::<String>();
+        rendered["lines"].as_array().unwrap().iter().map(line).collect()
     }
 
-    fn first_run(rendered: &Value) -> &Value {
-        &rendered["rows"][0][0]
+    fn first_span(rendered: &Value) -> &Value {
+        &rendered["lines"][0][0]
     }
 
     #[test]
-    fn the_rows_are_the_lines_mrk_lays_out() {
+    fn the_lines_are_those_mrk_lays_out() {
         let markdown = "# Notes\n\n- one\n- two\n\n```rust\nfn main() {}\n```\n";
 
         let mut settings = Settings::default();
         settings.width = 40;
         let document = mrk::document::plain(&markdown::render(markdown, &settings));
 
-        let rows: Vec<String> = texts(&rendered(markdown, 40)).iter().map(|row| row.trim_end().to_owned()).collect();
-        assert_eq!(rows, document.lines().collect::<Vec<_>>());
+        let lines: Vec<String> = texts(&rendered(markdown, 40)).iter().map(|line| line.trim_end().to_owned()).collect();
+        assert_eq!(lines, document.lines().collect::<Vec<_>>());
     }
 
     #[test]
-    fn a_run_carries_its_colours_as_hex_and_only_the_effects_it_sets() {
+    fn a_span_carries_its_colours_as_hex_and_only_the_effects_it_sets() {
         let heading = rendered("# Notes", 40);
 
         let expected = json!({ "text": "Notes", "fg": theme::MRK_DARK.palette.h1.hex(), "bold": true });
-        assert_eq!(first_run(&heading), &expected);
+        assert_eq!(first_span(&heading), &expected);
     }
 
     #[test]
     fn inline_code_has_a_background() {
         let code = rendered("`x`", 40);
 
-        assert!(first_run(&code)["bg"].as_str().is_some_and(|bg| bg.starts_with('#')), "{code}");
+        assert!(first_span(&code)["bg"].as_str().is_some_and(|bg| bg.starts_with('#')), "{code}");
     }
 
     #[test]
     fn dark_and_light_name_mrks_own_pair_and_a_theme_is_found_by_name() {
-        let h1 = |theme: &str| rendered_in("# T", 40, theme)["rows"][0][0]["fg"].clone();
+        let h1 = |theme: &str| rendered_in("# T", 40, theme)["lines"][0][0]["fg"].clone();
 
         assert_eq!(h1("light"), json!(theme::MRK_LIGHT.palette.h1.hex()));
         assert_eq!(h1("dark"), json!(theme::MRK_DARK.palette.h1.hex()));
@@ -187,8 +191,8 @@ mod tests {
     fn columns_within_the_cli_bounds_lay_out_and_outside_are_an_error() {
         let [least, most] = [MIN_CHOSEN_WIDTH, MAX_CHOSEN_WIDTH].map(|width| u32::try_from(width).unwrap());
 
-        assert!(rendered("x", least).get("rows").is_some());
-        assert!(rendered("x", most).get("rows").is_some());
+        assert!(rendered("x", least).get("lines").is_some());
+        assert!(rendered("x", most).get("lines").is_some());
         assert_eq!(rendered("x", least - 1), json!({ "error": "19 is too narrow: 20 is the least" }));
         assert_eq!(rendered("x", most + 1), json!({ "error": "1001 is too wide: 1000 is the most" }));
     }
@@ -198,11 +202,11 @@ mod tests {
         let markdown = "a".repeat(MAX_INPUT_BYTES + 1);
 
         assert_eq!(rendered(&markdown, 80), json!({ "error": "the file is larger than 8 MiB, the most mrk reads" }));
-        assert!(rendered(&markdown[..MAX_INPUT_BYTES], 80).get("rows").is_some());
+        assert!(rendered(&markdown[..MAX_INPUT_BYTES], 80).get("lines").is_some());
     }
 
     #[test]
-    fn escape_sequences_never_reach_a_run() {
+    fn escape_sequences_never_reach_a_span() {
         let hostile = rendered("# \u{1b}]52;c;aGk=\u{7}title\n\n`\u{1b}[31mred`\n\n\u{9b}2J text", 40);
 
         let texts = texts(&hostile).concat();
@@ -213,7 +217,7 @@ mod tests {
     fn a_mermaid_diagram_is_drawn_as_text() {
         let diagram = texts(&rendered("```mermaid\nflowchart LR\n  A --> B\n```", 40));
 
-        assert!(diagram.iter().any(|row| row.contains('┌')), "{diagram:?}");
+        assert!(diagram.iter().any(|line| line.contains('┌')), "{diagram:?}");
     }
 
     #[test]
@@ -224,6 +228,6 @@ mod tests {
 
         let texts = texts(&late);
         assert_eq!(texts[0].trim(), "mermaid: out of time for the document's diagrams", "{texts:?}");
-        assert!(texts.iter().any(|row| row.contains("A --> B")), "{texts:?}");
+        assert!(texts.iter().any(|line| line.contains("A --> B")), "{texts:?}");
     }
 }

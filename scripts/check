@@ -11,9 +11,14 @@ if rustup target list --installed | grep -q '^wasm32-unknown-unknown$'; then
 else
   echo "skipped the WebAssembly check: install it with \`rustup target add wasm32-unknown-unknown\`" >&2
 fi
-# As .github/workflows/wasm.yml: a change to the mod's committed build, or to what it is built from, must leave it what
-# `scripts/wasm` builds.
-if ! git diff --quiet origin/main -- 'claude-plugin/mrk.*' scripts/wasm src wasm Cargo.toml Cargo.lock; then
+# As .github/workflows/wasm.yml, which checks it on every change: a change to the mod's committed build, or to what it is
+# built from, must leave it what `scripts/wasm` builds.
+wasm_bindgen=$(cargo metadata --format-version 1 | jq -r '.packages[] | select(.name == "wasm-bindgen") | .version')
+if [[ "$(wasm-bindgen --version 2>/dev/null)" != "wasm-bindgen $wasm_bindgen" ]]; then
+  echo "skipped the WebAssembly build check: install wasm-bindgen $wasm_bindgen with \`cargo install wasm-bindgen-cli --version $wasm_bindgen --locked\`" >&2
+elif ! docker info >/dev/null 2>&1; then
+  echo "skipped the WebAssembly build check: \`scripts/wasm\` builds in a Docker image, start Docker" >&2
+elif ! git diff --quiet origin/main -- 'claude-plugin/mrk.*' scripts/wasm src wasm Cargo.toml Cargo.lock; then
   previous=$(shasum claude-plugin/mrk.*)
   scripts/wasm
   if [[ "$(shasum claude-plugin/mrk.*)" != "$previous" ]]; then

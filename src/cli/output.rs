@@ -15,9 +15,10 @@ use super::signals::{Held, Interrupted};
 use crate::config::DEFAULT_WIDTH;
 
 const SIDE_MARGINS: usize = 4;
-/// How long one render may spend on diagrams, those left showing as source: the budget keeps a document it lets through
-/// under it on this machine, a slower one may reach it (`specs/02-security.md` rule 4).
-const DIAGRAMS_TIME: Duration = Duration::from_secs(10);
+/// How long one render may lay out diagrams and highlight code, the diagrams left showing as source and the code left
+/// plain: the budgets keep a document they let through under it on this machine, a slower one may reach it
+/// (`specs/02-security.md` rule 4).
+const RENDER_TIME: Duration = Duration::from_secs(10);
 
 /// Where the rendered document goes.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -71,7 +72,7 @@ impl Layout {
         settings.cell = capabilities.graphics.map(|graphics| graphics.cell);
         settings.hyperlinks = capabilities.hyperlinks;
         settings.jumbo_title = if self.jumbo_title { terminal::jumbo_title(&capabilities) } else { None };
-        settings.deadline = Some(Deadline::At(Instant::now() + DIAGRAMS_TIME));
+        settings.deadline = Some(Deadline::At(Instant::now() + RENDER_TIME));
 
         let margin = terminal::margin(self.align, &capabilities, settings.width);
         Rendered { document: mrk::markdown::render(&self.source, &settings), margin }

@@ -93,10 +93,11 @@ src/
 
 ## WebAssembly
 
-`mrk-wasm`'s `render(markdown: &str, columns: u32, theme: &str) -> String` runs `markdown::render` without `images` and hands the Document back as JSON: `{ "rows": [[{ "text", "fg", "bg", "bold", "italic", "underline", "strike", "dim" }]] }`, a row per line, a run per span, colours as `#rrggbb` and each field present only when set, or `{ "error": "<why>" }`.
+`mrk-wasm`'s `render(markdown: &str, columns: u32, theme: &str) -> String` runs `markdown::render` without `images` and hands the Document back as JSON: `{ "lines": [[{ "text", "fg", "bg", "bold", "italic", "underline", "strike", "dim" }]] }`, each line its spans, colours as `#rrggbb` and each field present only when set, or `{ "error": "<why>" }`.
 `theme` is a theme name, or `dark` or `light` for `mrk-dark` and `mrk-light`; `columns` passes `document::check_width` and the Markdown is within `markdown::MAX_INPUT_BYTES`, 8 MiB, the bounds `mrk` applies, else an error.
 It reads no file or environment and starts no thread; its one clock is the host's `performance.now`, imported, which sets `settings.deadline` to `Deadline::Clock` 3 s after the call starts (`02-security.md` rule 4). Links stay unclickable, their target after their text.
-`scripts/wasm` builds it with a pinned toolchain and the wasm-bindgen CLI at the version `Cargo.lock` pins; `.github/workflows/wasm.yml` and `scripts/check` fail when the committed `claude-plugin/mrk.*` differ from a fresh build.
+The profile `wasm` aborts on panic, so `mermaid::catch::caught` catches nothing there: a renderer's panic ends the whole call as a thrown error, which may leave the instance's memory broken, so the host instantiates the module again after any error it throws.
+`scripts/wasm` runs cargo in a `rust:1.99.0` linux/amd64 Docker image pinned by digest, since every crate's symbol hash mixes in the host (through its proc macros) and RUSTFLAGS, which shape the module, then the wasm-bindgen CLI at the version `Cargo.lock` pins, and renames the module `mrk.wasm`: the glue's default loader, which looks for `mrk_bg.wasm`, goes unused, the host compiling the module and handing it to `initSync`. `.github/workflows/wasm.yml` fails when the committed `claude-plugin/mrk.*` differ from a fresh build, and so does `scripts/check` where Docker runs and the pinned wasm-bindgen is installed.
 
 ## Pager
 

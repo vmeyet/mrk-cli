@@ -30,3 +30,8 @@ jobs:
           tool: wasm-bindgen@${{ steps.wasm-bindgen.outputs.version }}
       - run: scripts/wasm
       - run: git diff --exit-code -- claude-plugin
+      - if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: claude-plugin
+          path: claude-plugin/mrk.*

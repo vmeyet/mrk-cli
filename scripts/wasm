@@ -4,8 +4,9 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
-# A new Rust release changes the bytes, so the build has its own pinned toolchain.
-toolchain=1.99.0
+# Every crate's symbol hash mixes in the host, through the proc macros it depends on, and RUSTFLAGS, and those hashes
+# shape the module: cargo runs in one pinned linux/amd64 image, its toolchain and paths the same everywhere.
+image=rust:1.99.0@sha256:81015672d6939b0265f09adf96d5de125482bb1330106076956b0518e74edc90
 
 metadata=$(cargo metadata --format-version 1)
 version=$(jq -r '.packages[] | select(.name == "wasm-bindgen") | .version' <<<"$metadata")
@@ -14,10 +15,11 @@ if [[ "$(wasm-bindgen --version 2>/dev/null)" != "wasm-bindgen $version" ]]; the
   exit 1
 fi
 
-rustup toolchain install "$toolchain" --profile minimal --target wasm32-unknown-unknown
-RUSTFLAGS="--remap-path-prefix=${CARGO_HOME:-$HOME/.cargo}=/cargo" \
-  cargo "+$toolchain" build -p mrk-wasm --target wasm32-unknown-unknown --profile wasm --locked
-target=$(jq -r '.target_directory' <<<"$metadata")
+target=$(jq -r '.target_directory' <<<"$metadata")/wasm-image
+mkdir -p "$target"
+docker run --rm --platform linux/amd64 -v "$PWD:/mrk:ro" -v "$target:/target" -v mrk-wasm-registry:/usr/local/cargo/registry \
+  -w /mrk -e CARGO_TARGET_DIR=/target "$image" \
+  sh -c 'rustup target add wasm32-unknown-unknown && cargo build -p mrk-wasm --target wasm32-unknown-unknown --profile wasm --locked'
 wasm-bindgen --target web --out-dir claude-plugin --out-name mrk --remove-name-section --remove-producers-section "$target/wasm32-unknown-unknown/wasm/mrk_wasm.wasm"
 # The plugin compiles the module itself and hands it to `initSync`, so the glue's default file name goes unused.
 mv claude-plugin/mrk_bg.wasm claude-plugin/mrk.wasm

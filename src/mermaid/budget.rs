@@ -179,8 +179,9 @@ fn text_cost(edges: Option<usize>) -> Result<usize, DiagramError> {
     edges.map_or(Ok(MIN_COST_MS), |edges| Load::Edges.within(edges))
 }
 
-/// The edges vt-mermaid routes as counted on mermaid-rs-renderer's graph, the keyword read by prefix with case ignored, so the
-/// count covers every source vt-mermaid reads as that kind.
+/// The edges vt-mermaid routes, scanned from the source: those of a graph kind, `a & b --> c` two, none for a sequence,
+/// `None` for a kind it does not draw; the keyword read by prefix with case ignored, so the count covers every source
+/// vt-mermaid reads as that kind.
 pub(super) fn scanned_edges(source: &str) -> Option<usize> {
     let keyword = header(source)?.to_ascii_lowercase();
     let opens_on = |kinds: &[&str]| kinds.iter().any(|kind| keyword.starts_with(kind));
