@@ -1,4 +1,4 @@
-use vt_mermaid::{Emphasis, GlyphSet, Role, Run};
+use vt_mermaid::{Emphasis, GlyphSet, Paint, Role, Run};
 
 use super::DiagramError;
 use super::catch::caught;
@@ -6,7 +6,8 @@ use crate::document::{Line, Rgb, Span, Style};
 use crate::theme::Palette;
 
 /// The diagram as vt-mermaid draws it no wider than `width`: node borders in `muted`, edges and their tips in
-/// `accent`, group frames in `subtle`, labels in `text`, bold or italic where their markup says so.
+/// `accent`, group frames in `subtle`, labels in `text`, bold or italic where their markup says so, lines heavy or dashed
+/// where the source's styles say.
 pub fn render(source: &str, width: usize, palette: &Palette) -> Result<Vec<Line>, DiagramError> {
     let max_width = u16::try_from(width).unwrap_or(u16::MAX);
     let canvas = caught(|| vt_mermaid::render(source, max_width))?.map_err(|error| DiagramError::invalid(&error))?;
@@ -22,12 +23,12 @@ pub fn render(source: &str, width: usize, palette: &Palette) -> Result<Vec<Line>
 }
 
 /// Every row is as wide as the canvas: the empty cells closing a shorter one are left out.
-fn line(mut runs: Vec<Run<Role>>, palette: &Palette) -> Line {
-    if let Some(last) = runs.last_mut().filter(|run| run.role == Role::Plain) {
+fn line(mut runs: Vec<Run<Paint>>, palette: &Palette) -> Line {
+    if let Some(last) = runs.last_mut().filter(|run| run.role.role == Role::Plain) {
         last.text.truncate(last.text.trim_end().len());
     }
     let drawn = runs.into_iter().filter(|run| !run.text.is_empty());
-    Line::new(drawn.map(|run| Span::new(run.text, style(run.role, run.emphasis, palette))).collect())
+    Line::new(drawn.map(|run| Span::new(run.text, style(run.role.role, run.emphasis, palette))).collect())
 }
 
 fn style(role: Role, emphasis: Emphasis, palette: &Palette) -> Style {
@@ -74,6 +75,14 @@ mod tests {
     #[test]
     fn a_label_marked_bold_or_italic_is_drawn_so_in_its_colour() {
         let lines = render("flowchart LR\n  A[\"<b>x</b> y\"] --> B[\"<i>z</i>\"]", 80, &MRK_DARK.palette).unwrap();
+
+        insta::assert_snapshot!(crate::snapshot::ansi(&crate::document::Document { blocks: vec![crate::document::Block::Lines(lines)] }));
+    }
+
+    #[cfg(feature = "cli")]
+    #[test]
+    fn a_styled_edge_is_drawn_heavy_in_the_theme_colour() {
+        let lines = render("flowchart LR\n  A --> B\n  linkStyle 0 stroke:#ff0000,stroke-width:4px", 80, &MRK_DARK.palette).unwrap();
 
         insta::assert_snapshot!(crate::snapshot::ansi(&crate::document::Document { blocks: vec![crate::document::Block::Lines(lines)] }));
     }

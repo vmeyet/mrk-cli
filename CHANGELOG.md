@@ -5,6 +5,10 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+### Changed
+
+- Mermaid as text is drawn by vt-mermaid 0.5: lines are heavy or dashed where the source's `classDef`, `style` or `linkStyle` says, in the theme's colours.
+
 ## [0.12.0] - 2026-12-01
 
 ### Added
