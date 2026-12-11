@@ -106,7 +106,7 @@ fn plain_at(source: &str, width: usize) -> String {
 }
 
 /// `plain_at` 40 columns wide on a terminal that draws pictures.
-#[cfg(test)]
+#[cfg(all(test, feature = "images"))]
 fn plain_with_pictures(source: &str) -> String {
     let cell = Some(crate::document::CellSize { width_px: 10, height_px: 22 });
     crate::document::plain(&render(source, &Settings { width: 40, cell, ..crate::document::test_settings() }))

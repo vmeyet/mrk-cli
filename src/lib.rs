@@ -24,6 +24,7 @@ pub mod document;
 pub mod link;
 pub mod markdown;
 pub mod mermaid;
+#[cfg(feature = "images")]
 mod raster;
 pub mod sanitize;
 #[cfg(all(test, feature = "cli"))]

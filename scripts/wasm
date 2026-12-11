@@ -1,0 +1,24 @@
+#!/usr/bin/env bash
+# Builds wasm/ for WebAssembly into claude-plugin/: mrk.wasm and the wasm-bindgen glue loading it, mrk.js and mrk.d.ts.
+# The build is byte for byte the same on any machine, so CI can check the committed files against a fresh one.
+set -euo pipefail
+cd "$(dirname "$0")/.."
+
+# A new Rust release changes the bytes, so the build has its own pinned toolchain.
+toolchain=1.99.0
+
+metadata=$(cargo metadata --format-version 1)
+version=$(jq -r '.packages[] | select(.name == "wasm-bindgen") | .version' <<<"$metadata")
+if [[ "$(wasm-bindgen --version 2>/dev/null)" != "wasm-bindgen $version" ]]; then
+  echo "the glue needs wasm-bindgen $version, as Cargo.lock pins: \`cargo install wasm-bindgen-cli --version $version --locked\`" >&2
+  exit 1
+fi
+
+rustup toolchain install "$toolchain" --profile minimal --target wasm32-unknown-unknown
+RUSTFLAGS="--remap-path-prefix=${CARGO_HOME:-$HOME/.cargo}=/cargo" \
+  cargo "+$toolchain" build -p mrk-wasm --target wasm32-unknown-unknown --profile wasm --locked
+target=$(jq -r '.target_directory' <<<"$metadata")
+wasm-bindgen --target web --out-dir claude-plugin --out-name mrk --remove-name-section --remove-producers-section "$target/wasm32-unknown-unknown/wasm/mrk_wasm.wasm"
+# The plugin compiles the module itself and hands it to `initSync`, so the glue's default file name goes unused.
+mv claude-plugin/mrk_bg.wasm claude-plugin/mrk.wasm
+rm claude-plugin/mrk_bg.wasm.d.ts

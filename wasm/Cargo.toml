@@ -1,0 +1,24 @@
+[package]
+name = "mrk-wasm"
+version = "0.0.0"
+edition = "2024"
+description = "mrk built for WebAssembly, drawing Markdown as JSON rows of styled runs."
+license = "MIT"
+publish = false
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+# wasm-bindgen writes the export and its JavaScript glue, so this crate holds no `unsafe` of its own;
+# serde_json writes the JSON the glue hands back.
+[dependencies]
+mrk = { package = "mrk-cli", path = "..", default-features = false }
+serde_json = "1.0.157"
+wasm-bindgen = "0.2.130"
+
+# The mod's build, never a release archive.
+[package.metadata.dist]
+dist = false
+
+[lints]
+workspace = true

@@ -5,6 +5,15 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+### Breaking changes for library users
+
+- Pictures move behind the new default `images` feature, with mermaid-rs-renderer, resvg and the fonts: a library user with `default-features = false` adds `features = ["images"]` to keep them.
+
+### Added
+
+- `Rgb::hex` writes a colour as `#rrggbb`.
+- `wasm/` builds mrk for WebAssembly, drawing Markdown as JSON rows of styled runs, for a Claude Code mod; on WebAssembly syntect reads with fancy-regex, which leaves out a few syntaxes.
+
 ### Changed
 
 - Mermaid as text is drawn by vt-mermaid 0.5: lines are heavy or dashed where the source's `classDef`, `style` or `linkStyle` says, in the theme's colours.

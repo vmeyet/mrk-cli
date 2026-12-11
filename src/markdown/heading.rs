@@ -3,11 +3,16 @@ use comrak::nodes::AstNode;
 use super::context::Context;
 use super::inline;
 use super::layout;
-use crate::document::{Block, JumboTitle, Line, Picture, Span, Style};
-use crate::{raster, text};
+#[cfg(feature = "images")]
+use crate::document::Picture;
+use crate::document::{Block, JumboTitle, Line, Span, Style};
+#[cfg(feature = "images")]
+use crate::raster;
+use crate::text;
 
 const H1_RULE: &str = "━";
 const H2_BAR: &str = "▍ ";
+#[cfg(feature = "images")]
 const JUMBO_ROWS: u16 = 2;
 
 pub(super) fn render<'a>(node: &'a AstNode<'a>, level: u8, context: &Context) -> Vec<Block> {
@@ -45,10 +50,16 @@ fn jumbo(spans: &[Span], context: &Context) -> Option<Vec<Block>> {
 }
 
 /// A picture of the line in the `h1` colour, its text concealed under it so it still copies as text.
+#[cfg(feature = "images")]
 fn title_picture(line: &Line, context: &Context) -> Option<Block> {
     let text = line.plain().trim_end().to_owned();
     let picture = raster::line(&text, context.palette().h1, context.settings.cell?, JUMBO_ROWS, context.width()).ok()?;
     Some(Block::Picture(Picture { concealed_text: Some(text), ..picture }))
+}
+
+#[cfg(not(feature = "images"))]
+fn title_picture(_line: &Line, _context: &Context) -> Option<Block> {
+    None
 }
 
 fn h2<'a>(node: &'a AstNode<'a>, context: &Context) -> Vec<Line> {
@@ -128,10 +139,11 @@ mod tests {
         assert_eq!(lines[0].spans[0].style, Style::fg(MRK_DARK.palette.h1).bold());
     }
 
+    #[cfg(feature = "images")]
     #[test]
     fn a_picture_title_is_two_rows_per_line_over_its_concealed_text() {
         let document = render(TITLE, &jumbo(JumboTitle::Picture, Some(CELL)));
-        let pictures: Vec<&Picture> =
+        let pictures: Vec<&crate::document::Picture> =
             document.blocks.iter().filter_map(|block| if let Block::Picture(picture) = block { Some(picture) } else { None }).collect();
 
         assert_eq!(
@@ -145,6 +157,14 @@ mod tests {
     #[test]
     fn a_picture_title_without_a_cell_size_is_a_normal_heading() {
         let settings = jumbo(JumboTitle::Picture, None);
+
+        assert_eq!(plain(&render(TITLE, &settings)), plain(&render(TITLE, &Settings { jumbo_title: None, ..settings })));
+    }
+
+    #[cfg(not(feature = "images"))]
+    #[test]
+    fn without_images_a_picture_title_is_a_normal_heading() {
+        let settings = jumbo(JumboTitle::Picture, Some(CELL));
 
         assert_eq!(plain(&render(TITLE, &settings)), plain(&render(TITLE, &Settings { jumbo_title: None, ..settings })));
     }

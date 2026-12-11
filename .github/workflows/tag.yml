@@ -23,6 +23,6 @@ jobs:
           ssh-key: ${{ secrets.RELEASE_TAGGER_KEY }}
           fetch-tags: true
       - run: |
-          tag="v$(cargo metadata --no-deps --format-version 1 | jq -r '.packages[0].version')"
+          tag="v$(cargo metadata --no-deps --format-version 1 | jq -r '.packages[] | select(.name == "mrk-cli") | .version')"
           git rev-parse -q --verify "refs/tags/$tag" && exit 0
           git tag "$tag" && git push origin "$tag"

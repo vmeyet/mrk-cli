@@ -24,7 +24,7 @@ jobs:
         with:
           toolchain: stable
       - run: |
-          version="v$(cargo metadata --no-deps --format-version 1 | jq -r '.packages[0].version')"
+          version="v$(cargo metadata --no-deps --format-version 1 | jq -r '.packages[] | select(.name == "mrk-cli") | .version')"
           if [ "$GITHUB_REF_NAME" != "$version" ]; then
             echo "tag $GITHUB_REF_NAME does not match the package version $version" >&2
             exit 1

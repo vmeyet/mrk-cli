@@ -50,7 +50,9 @@ fn barred(body: Vec<Block>, color: Rgb) -> Vec<Block> {
 #[cfg(test)]
 mod tests {
     use crate::document::{Span, Style};
-    use crate::markdown::{plain_at, plain_with_pictures, styled};
+    #[cfg(feature = "images")]
+    use crate::markdown::plain_with_pictures;
+    use crate::markdown::{plain_at, styled};
     use crate::theme::MRK_DARK;
 
     #[test]
@@ -74,6 +76,7 @@ mod tests {
         );
     }
 
+    #[cfg(feature = "images")]
     #[test]
     fn a_diagram_in_a_quote_keeps_the_bar_beside_it() {
         let plain = plain_with_pictures("> ```mermaid\n> graph LR\n>   A --> B\n> ```");

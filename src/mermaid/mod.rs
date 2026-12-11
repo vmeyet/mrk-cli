@@ -1,10 +1,18 @@
 mod budget;
 mod cache;
 mod catch;
+#[cfg(feature = "images")]
 mod frame;
+#[cfg(feature = "images")]
+mod graph;
+mod header;
+#[cfg(feature = "images")]
 mod kind;
 mod label;
+#[cfg(feature = "images")]
+mod picture;
 mod source;
+#[cfg(feature = "images")]
 mod svg;
 mod text;
 mod worker;
@@ -15,20 +23,17 @@ use std::sync::Arc;
 pub(crate) use self::budget::Allowance;
 use self::budget::{Diagram, Load};
 use self::cache::Recent;
-use self::catch::caught;
 pub use self::catch::is_catching;
-use crate::document::{Block, CellSize, Line, Picture, Settings};
-use crate::raster::{RasterError, Svg};
+use crate::document::{Block, Line, Settings};
 
-static DRAWINGS: Recent<Drawing> = Recent::new();
 /// The text a diagram was last drawn as, with the width it was drawn for.
 static TEXTS: Recent<(usize, DrawnText)> = Recent::new();
 
-type Drawing = Result<Arc<Svg>, DiagramError>;
 type DrawnText = Result<Arc<Vec<Line>>, DiagramError>;
 
 /// Why a diagram is not drawn; the source fallback shows it in its note.
 #[derive(Clone, Debug, PartialEq, Eq)]
+#[cfg_attr(not(feature = "images"), expect(dead_code, reason = "only the picture engine refuses a kind, a size or an SVG"))]
 pub(crate) enum DiagramError {
     Oversized,
     OverBudget(Load),
@@ -77,16 +82,6 @@ impl DiagramError {
     }
 }
 
-impl From<RasterError> for DiagramError {
-    fn from(error: RasterError) -> Self {
-        match error {
-            RasterError::UnreadableSvg(message) => Self::UnreadableSvg(message),
-            RasterError::NoCanvas => Self::Empty,
-            RasterError::PngEncoding(message) => Self::PngEncoding(message),
-        }
-    }
-}
-
 /// A ```mermaid block on its own: a picture when `settings.cell` is set and the diagram renders, text otherwise.
 pub fn render(source: &str, settings: &Settings) -> Block {
     Diagram::new(source).and_then(|diagram| drawn(source, &diagram, settings)).unwrap_or_else(|error| as_source(source, &error, settings))
@@ -97,8 +92,9 @@ pub(crate) fn render_in_document(source: &str, settings: &Settings, allowance: &
     allowance.admit(source).and_then(|diagram| drawn(source, diagram, settings)).unwrap_or_else(|error| as_source(source, &error, settings))
 }
 
+#[cfg(feature = "images")]
 fn drawn(source: &str, diagram: &Diagram, settings: &Settings) -> Result<Block, DiagramError> {
-    match settings.cell.map(|cell| picture(source, diagram, cell, settings)) {
+    match settings.cell.map(|cell| picture::render(source, diagram, cell, settings)) {
         Some(Ok(picture)) => Ok(Block::Picture(picture)),
         // Given up on at the deadline, the picture left its text no time; kept, it starts neither engine again.
         Some(Err(DiagramError::TimedOut)) => Err(DiagramError::TimedOut),
@@ -106,31 +102,9 @@ fn drawn(source: &str, diagram: &Diagram, settings: &Settings) -> Result<Block, 
     }
 }
 
-/// Laid out and turned into a tree once per source and palette, a timeout included: only the fit and the raster
-/// depend on the width.
-fn picture(source: &str, diagram: &Diagram, cell: CellSize, settings: &Settings) -> Result<Picture, DiagramError> {
-    let drawing = DRAWINGS.find(source, &settings.theme.palette).unwrap_or_else(|| drawing_kept(source, diagram, settings))?;
-    let (width, height) = drawing.size();
-    let frame = frame::fit(width, height, svg::FONT_SIZE_PX, cell, settings.width).ok_or(DiagramError::TooLarge)?;
-    let png = caught(|| drawing.draw(frame.scale, frame.width_px, frame.height_px))??;
-    let alt = kind::describe(source).to_owned();
-    Ok(Picture { png, cols: frame.cols, rows: frame.rows, alt, indent: Line::blank(), concealed_text: None })
-}
-
-fn drawing_kept(source: &str, diagram: &Diagram, settings: &Settings) -> Drawing {
-    let drawing = drawing(diagram, settings);
-    if is_worth_keeping(&drawing) {
-        DRAWINGS.keep(source, &settings.theme.palette, drawing.clone());
-    }
-    drawing
-}
-
-/// Only the layout runs against the deadline, so the fonts the tree loads on first use are never left to a thread
-/// given up on.
-fn drawing(diagram: &Diagram, settings: &Settings) -> Drawing {
-    let (graph, palette) = (diagram.picture_graph()?, settings.theme.palette);
-    let svg = worker::run(settings.diagram_deadline, move || Ok(svg::render(&graph, &palette)))?;
-    Ok(Arc::new(caught(|| Svg::parse(&svg))??))
+#[cfg(not(feature = "images"))]
+fn drawn(source: &str, diagram: &Diagram, settings: &Settings) -> Result<Block, DiagramError> {
+    as_text(source, diagram, settings)
 }
 
 /// vt-mermaid lays out for the width, so it runs again after a resize, unless it once ran out of time.
@@ -169,14 +143,10 @@ fn as_source(source: &str, error: &DiagramError, settings: &Settings) -> Block {
 mod tests {
     #![allow(clippy::unwrap_used, clippy::expect_used)]
 
-    use std::time::Instant;
-
     use super::*;
-    use crate::document::Line;
-    use crate::document::test_settings;
+    use crate::document::{CellSize, Line, test_settings};
 
     const FLOWCHART: &str = "graph TD\n  A[Start] --> B{Ready?}\n  B -->|yes| C[Render]\n  B -->|no| D[Wait]\n  D --> B\n";
-    const SEQUENCE: &str = "sequenceDiagram\n  Alice->>Bob: Hello\n  Bob-->>Alice: Hi\n";
     const CELL: CellSize = CellSize { width_px: 16, height_px: 36 };
 
     fn with_cell() -> Settings {
@@ -190,25 +160,8 @@ mod tests {
         }
     }
 
-    fn picture_of(source: &str) -> Picture {
-        match render(source, &with_cell()) {
-            Block::Picture(picture) => picture,
-            other => panic!("expected a picture, got {other:?}"),
-        }
-    }
-
-    fn assert_fills_its_cells(picture: &Picture) {
-        let drawn = crate::raster::inspect(&picture.png).unwrap();
-        assert_eq!(drawn.width, u32::from(picture.cols) * u32::from(CELL.width_px));
-        assert_eq!(drawn.height, u32::from(picture.rows) * u32::from(CELL.height_px));
-
-        assert!(usize::from(picture.cols) <= with_cell().width);
-        assert!(drawn.has_ink);
-    }
-
     const HTML_LABELS: &str =
         "flowchart TD\n A[\"<b>A. Storage</b>\"] --> B[\"<i>B</i> form<br/>two lines\"]\n A --> C[\"`**bold** md string`\"]\n";
-    const PLAIN_LABELS: &str = "flowchart TD\n A[\"A. Storage\"] --> B[\"B form<br>two lines\"]\n A --> C[\"bold md string\"]\n";
 
     #[test]
     fn html_and_markdown_labels_draw_as_their_words_in_text() {
@@ -233,40 +186,12 @@ mod tests {
     }
 
     #[test]
-    fn html_and_markdown_labels_draw_as_their_words_in_a_picture() {
-        assert_eq!(picture_of(HTML_LABELS).png, picture_of(PLAIN_LABELS).png);
-    }
-
-    #[test]
     fn a_click_url_over_vt_mermaids_limit_shows_as_source_with_its_note() {
         let url = format!("https://x/{}", "a".repeat(vt_mermaid::MAX_URL_BYTES + 1 - "https://x/".len()));
         let lines = lines(render(&format!("flowchart LR\n  a --> b\n  click a \"{url}\""), &test_settings()));
 
         assert_eq!(lines[0].plain(), "mermaid: a link's URL is 2049 bytes, over the 2048 byte limit");
         assert_eq!(lines[1].plain(), "flowchart LR");
-    }
-
-    #[test]
-    fn a_clicked_node_draws_the_same_picture() {
-        assert_eq!(picture_of("flowchart LR\n a --> b\n click a \"https://x\"").png, picture_of("flowchart LR\n a --> b").png);
-    }
-
-    #[test]
-    fn flowchart_becomes_a_picture() {
-        let picture = picture_of(FLOWCHART);
-
-        assert_eq!(picture.alt, "flowchart");
-        assert!(picture.rows >= 5, "rows {}", picture.rows);
-        assert_fills_its_cells(&picture);
-    }
-
-    #[test]
-    fn sequence_diagram_becomes_a_picture() {
-        let picture = picture_of(SEQUENCE);
-
-        assert_eq!(picture.alt, "sequence diagram");
-        assert!(picture.cols >= 10, "cols {}", picture.cols);
-        assert_fills_its_cells(&picture);
     }
 
     #[test]
@@ -285,14 +210,6 @@ mod tests {
 
         assert_eq!(lines[0].plain(), "mermaid: diagram over 64 KiB");
         assert_eq!(lines[1].plain(), "graph TD");
-    }
-
-    #[test]
-    fn a_subgraph_inside_itself_draws_with_both_engines() {
-        let source = "graph TD\n subgraph a\n subgraph a\n x --> y\n end\n end";
-
-        assert!(matches!(render(source, &test_settings()), Block::Lines(text) if !text[0].plain().starts_with("mermaid:")));
-        assert!(matches!(render(source, &with_cell()), Block::Picture(_)));
     }
 
     #[test]
@@ -334,23 +251,6 @@ mod tests {
         }
     }
 
-    /// x, y, their edge and every subgraph are links: 147 subgraphs is the most a picture's count admits.
-    #[test]
-    fn the_deepest_subgraphs_the_budget_admits_run_on_a_default_thread_stack() {
-        let opening: String = (0..147).map(|level| format!(" subgraph s{level}\n")).collect();
-        let source = format!("graph TD\n{opening} x --> y\n{}", " end\n".repeat(147));
-        assert!(budget::Diagram::new(&source).unwrap().picture_graph().is_ok());
-
-        let drawn = std::thread::Builder::new()
-            .stack_size(2 * 1024 * 1024)
-            .spawn(move || [Settings { width: 1000, ..test_settings() }, with_cell()].map(|settings| render(&source, &settings)))
-            .unwrap()
-            .join()
-            .unwrap();
-
-        assert!(matches!(&drawn, [Block::Lines(_), Block::Picture(_)]), "{drawn:?}");
-    }
-
     #[test]
     fn a_long_sequence_over_the_picture_budget_still_draws_as_text() {
         let source = format!("sequenceDiagram\n{}", "  a ->> b: hi\n".repeat(1000));
@@ -359,29 +259,6 @@ mod tests {
 
         assert!(lines.iter().any(|line| line.plain().contains("hi")));
         assert!(!lines[0].plain().starts_with("mermaid:"));
-    }
-
-    #[test]
-    fn a_diagram_the_deadline_came_before_shows_as_source_then_draws_on_the_next_render() {
-        let source = tangled(20, 41);
-
-        let out_of_time = lines(render(&source, &Settings { diagram_deadline: Some(Instant::now()), ..with_cell() }));
-        let next = render(&source, &with_cell());
-
-        assert_eq!(out_of_time[0].plain(), "mermaid: out of time for the document's diagrams");
-        assert!(matches!(next, Block::Picture(_)), "{next:?}");
-    }
-
-    #[test]
-    fn a_picture_given_up_on_at_the_deadline_is_too_slow_and_a_resize_starts_no_engine() {
-        let source = tangled(20, 43);
-        DRAWINGS.keep(&source, &with_cell().theme.palette, Err(DiagramError::TimedOut));
-
-        let given_up = lines(render(&source, &Settings { diagram_deadline: Some(Instant::now()), ..with_cell() }));
-        let resized = lines(render(&source, &Settings { width: 60, ..with_cell() }));
-
-        assert_eq!(given_up[0].plain(), "mermaid: too slow to lay out");
-        assert_eq!(resized[0].plain(), "mermaid: too slow to lay out");
     }
 
     #[test]
@@ -459,6 +336,109 @@ mod tests {
                     assert!(lines.iter().all(|line| line.width() <= settings.width), "{source:?}");
                 }
             }
+        }
+    }
+
+    #[cfg(feature = "images")]
+    mod pictures {
+        use std::time::Instant;
+
+        use super::*;
+        use crate::document::Picture;
+
+        const SEQUENCE: &str = "sequenceDiagram\n  Alice->>Bob: Hello\n  Bob-->>Alice: Hi\n";
+        const PLAIN_LABELS: &str = "flowchart TD\n A[\"A. Storage\"] --> B[\"B form<br>two lines\"]\n A --> C[\"bold md string\"]\n";
+
+        fn picture_of(source: &str) -> Picture {
+            match render(source, &with_cell()) {
+                Block::Picture(picture) => picture,
+                other => panic!("expected a picture, got {other:?}"),
+            }
+        }
+
+        fn assert_fills_its_cells(picture: &Picture) {
+            let drawn = crate::raster::inspect(&picture.png).unwrap();
+            assert_eq!(drawn.width, u32::from(picture.cols) * u32::from(CELL.width_px));
+            assert_eq!(drawn.height, u32::from(picture.rows) * u32::from(CELL.height_px));
+
+            assert!(usize::from(picture.cols) <= with_cell().width);
+            assert!(drawn.has_ink);
+        }
+
+        #[test]
+        fn html_and_markdown_labels_draw_as_their_words_in_a_picture() {
+            assert_eq!(picture_of(HTML_LABELS).png, picture_of(PLAIN_LABELS).png);
+        }
+
+        #[test]
+        fn a_clicked_node_draws_the_same_picture() {
+            assert_eq!(picture_of("flowchart LR\n a --> b\n click a \"https://x\"").png, picture_of("flowchart LR\n a --> b").png);
+        }
+
+        #[test]
+        fn flowchart_becomes_a_picture() {
+            let picture = picture_of(FLOWCHART);
+
+            assert_eq!(picture.alt, "flowchart");
+            assert!(picture.rows >= 5, "rows {}", picture.rows);
+            assert_fills_its_cells(&picture);
+        }
+
+        #[test]
+        fn sequence_diagram_becomes_a_picture() {
+            let picture = picture_of(SEQUENCE);
+
+            assert_eq!(picture.alt, "sequence diagram");
+            assert!(picture.cols >= 10, "cols {}", picture.cols);
+            assert_fills_its_cells(&picture);
+        }
+
+        #[test]
+        fn a_subgraph_inside_itself_draws_with_both_engines() {
+            let source = "graph TD\n subgraph a\n subgraph a\n x --> y\n end\n end";
+
+            assert!(matches!(render(source, &test_settings()), Block::Lines(text) if !text[0].plain().starts_with("mermaid:")));
+            assert!(matches!(render(source, &with_cell()), Block::Picture(_)));
+        }
+
+        /// x, y, their edge and every subgraph are links: 147 subgraphs is the most a picture's count admits.
+        #[test]
+        fn the_deepest_subgraphs_the_budget_admits_run_on_a_default_thread_stack() {
+            let opening: String = (0..147).map(|level| format!(" subgraph s{level}\n")).collect();
+            let source = format!("graph TD\n{opening} x --> y\n{}", " end\n".repeat(147));
+            assert!(budget::Diagram::new(&source).unwrap().picture_graph().is_ok());
+
+            let drawn = std::thread::Builder::new()
+                .stack_size(2 * 1024 * 1024)
+                .spawn(move || [Settings { width: 1000, ..test_settings() }, with_cell()].map(|settings| render(&source, &settings)))
+                .unwrap()
+                .join()
+                .unwrap();
+
+            assert!(matches!(&drawn, [Block::Lines(_), Block::Picture(_)]), "{drawn:?}");
+        }
+
+        #[test]
+        fn a_diagram_the_deadline_came_before_shows_as_source_then_draws_on_the_next_render() {
+            let source = tangled(20, 41);
+
+            let out_of_time = lines(render(&source, &Settings { diagram_deadline: Some(Instant::now()), ..with_cell() }));
+            let next = render(&source, &with_cell());
+
+            assert_eq!(out_of_time[0].plain(), "mermaid: out of time for the document's diagrams");
+            assert!(matches!(next, Block::Picture(_)), "{next:?}");
+        }
+
+        #[test]
+        fn a_picture_given_up_on_at_the_deadline_is_too_slow_and_a_resize_starts_no_engine() {
+            let source = tangled(20, 43);
+            picture::DRAWINGS.keep(&source, &with_cell().theme.palette, Err(DiagramError::TimedOut));
+
+            let given_up = lines(render(&source, &Settings { diagram_deadline: Some(Instant::now()), ..with_cell() }));
+            let resized = lines(render(&source, &Settings { width: 60, ..with_cell() }));
+
+            assert_eq!(given_up[0].plain(), "mermaid: too slow to lay out");
+            assert_eq!(resized[0].plain(), "mermaid: too slow to lay out");
         }
     }
 }

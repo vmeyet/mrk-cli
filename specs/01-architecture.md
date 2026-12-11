@@ -5,8 +5,11 @@ Package `mrk-cli` (`mrk` is taken on crates.io), library crate `mrk`, binary `mr
 ## Features
 
 - `cli` (default): the library's `terminal` module and the binary, whose own `cli`, `config`, `update` and `version` modules are no part of the library, with `anyhow`, `clap`, `clap_complete`, `clap_mangen`, `roff`, `crossterm`, `toml`, `serde`, `shell-words`, `signal-hook` (already in the tree through crossterm), `rustix` (on unix), `tempfile` (`mrk update`'s build folder), `base64` and `png` (decodes mrk's own PNGs for Sixel; already in the tree through tiny-skia).
-- Always on, the library core: `document`, `sanitize`, `theme`, `markdown`, `diff`, `code`, `mermaid`, public; `text` and `raster`, internal. A consumer depends on mrk with `default-features = false` and gets rendering without any terminal crate; `cargo check --no-default-features` runs in CI and `scripts/check`.
+- `images` (default): pictures, with `mermaid-rs-renderer`, `resvg` and `ttf-parser`: the internal `raster` module, `mermaid`'s picture engine (`graph`, `kind`, `picture`, `svg`, `frame`) and jumbo title pictures. Without it, `settings.cell` and `JumboTitle::Picture` change nothing: Mermaid is vt-mermaid's text alone, counted by the source scan of `02-security.md` rule 4, and a jumbo title is the plain H1; no font is read.
+- Always on, the library core: `document`, `sanitize`, `theme`, `markdown`, `diff`, `code`, `mermaid`, public; `text`, internal. A consumer depends on mrk with `default-features = false` and gets rendering without any terminal crate, adding `images` for pictures; `cargo clippy --no-default-features --all-targets`, `cargo test --no-default-features` and `cargo check --no-default-features` (MSRV) run in CI and `scripts/check`.
+  syntect reads with Oniguruma (C) everywhere but on WebAssembly, which cannot link it: there it reads with fancy-regex, chosen by target, not by feature, and two-face leaves out the syntaxes fancy-regex cannot read (ARM Assembly, Hosts File, JavaScript (Babel), PowerShell, Regular Expressions (Elixir), Salt State (SLS), VimHelp), so `js` finds syntect's JavaScript and `ps1` nothing.
   No public core function returns an error: a diagram or a title that does not draw falls back to text. The binary owns its errors and their wording (`anyhow`, `UnknownTheme`), and the parsers of its values: clap and serde read the binary's `When` and `Where`, turned into `terminal::ColorChoice`, `ImagesMode` and `Align`.
+- `wasm/`, the workspace's other member, `mrk-wasm` (not published): the core without `images` built for `wasm32-unknown-unknown` (`scripts/wasm`, profile `wasm`: the release profile, panics abort), for the Claude Code mod in `claude-plugin/`; see WebAssembly below.
 
 ## Public surface
 
@@ -36,9 +39,11 @@ main ─▶ cli::run
 ```
 build.rs           embeds the git commit as GIT_HASH for version.rs: `git rev-parse HEAD` when the package is the root of its git checkout, else the `git.sha1` cargo wrote to `.cargo_vcs_info.json` when packaging, else `unknown`
 assets/fonts/      MrkSans.ttf, rebuilt by scripts/last-resort-font, and the DejaVu license it ships under
+scripts/wasm       builds wasm/ into claude-plugin/mrk.wasm, mrk.js and mrk.d.ts, byte for byte the same on any machine
+wasm/              mrk-wasm: `render`, below
 src/
   main.rs          the binary: declares `cli`, `config`, `update`, `version`, installs the panic hook, calls cli::run, maps errors to `✗ message` and exit code 1, or 2 when a UsageError is in the chain
-  lib.rs           the library's module list; `terminal` behind the `cli` feature
+  lib.rs           the library's module list; `terminal` behind the `cli` feature, `raster` behind `images`
   cli/             clap arguments, precedence flags > env > config, orchestration
     choices.rs     When (auto, always, never) and Where (left, center): what --color, --images, --align, MRK_ALIGN and the config take
     environment.rs MRK_THEME, MRK_WIDTH, MRK_ALIGN, read outside clap so an empty one counts as unset and --help shows no value
@@ -69,6 +74,9 @@ src/
     budget.rs      how much of a block and of a document is highlighted (`02-security.md` rule 4)
   mermaid/         mermaid-rs-renderer SVG ─▶ raster PNG ─▶ Picture; vt-mermaid text fallback
     budget.rs      the size and lane limits of both engines, then each engine's own count
+    graph.rs       mermaid-rs-renderer's parse, and what a picture's layout grows with (`images`)
+    header.rs      the line a diagram opens on, after front matter and comments
+    picture.rs     a diagram's laid-out SVG kept by source and palette, fitted and drawn as a Picture (`images`)
     label.rs       labels written as Mermaid shows them, before both engines and their counts: tags, `<br>`, markdown strings, entities; vt-mermaid keeps emphasis tags
     cache.rs       every diagram a document's budget lets through, drawings (or timeouts) by source and palette, texts by width too
     text.rs        vt-mermaid's canvas ─▶ lines, a theme colour per role, bold and italic as marked
@@ -79,6 +87,13 @@ src/
     sixel.rs       PNG ─▶ at most 256 colours ─▶ Sixel bands; pure, no dependency beyond `png`
     pager/         the built-in pager, below
 ```
+
+## WebAssembly
+
+`mrk-wasm`'s `render(markdown: &str, columns: u32, theme: &str) -> String` runs `markdown::render` without `images` and hands the Document back as JSON: `{ "rows": [[{ "text", "fg", "bg", "bold", "italic", "underline", "strike", "dim" }]] }`, a row per line, a run per span, colours as `#rrggbb` and each field present only when set, or `{ "error": "<why>" }`.
+`theme` is a theme name, or `dark` or `light` for `mrk-dark` and `mrk-light`; `columns` is within `mrk --width`'s 20 to 1000 and the Markdown within the 8 MiB `mrk` reads, else an error.
+It reads no file, environment or clock and starts no thread: settings leave `diagram_deadline` unset and links unclickable, their target after their text.
+`scripts/wasm` builds it with a pinned toolchain and the wasm-bindgen CLI at the version `Cargo.lock` pins; `.github/workflows/wasm.yml` and `scripts/check` fail when the committed `claude-plugin/mrk.*` differ from a fresh build.
 
 ## Pager
 
