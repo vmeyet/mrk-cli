@@ -53,6 +53,11 @@ mod tests {
     use super::*;
     use crate::theme::MRK_DARK;
 
+    #[cfg(feature = "cli")]
+    fn ansi(lines: Vec<Line>) -> String {
+        crate::snapshot::ansi(&crate::document::Document { blocks: vec![crate::document::Block::Lines(lines)] })
+    }
+
     const FLOWCHART: &str =
         "flowchart TD\n  subgraph ci [CI]\n    A[Build] --> B{Tests pass?}\n  end\n  B -->|yes| C[Deploy]\n  B -->|no| A";
 
@@ -68,7 +73,7 @@ mod tests {
     fn each_role_takes_its_colour() {
         let lines = render(FLOWCHART, 80, &MRK_DARK.palette).unwrap();
 
-        insta::assert_snapshot!(crate::snapshot::ansi(&crate::document::Document { blocks: vec![crate::document::Block::Lines(lines)] }));
+        insta::assert_snapshot!(ansi(lines));
     }
 
     #[cfg(feature = "cli")]
@@ -76,7 +81,7 @@ mod tests {
     fn a_label_marked_bold_or_italic_is_drawn_so_in_its_colour() {
         let lines = render("flowchart LR\n  A[\"<b>x</b> y\"] --> B[\"<i>z</i>\"]", 80, &MRK_DARK.palette).unwrap();
 
-        insta::assert_snapshot!(crate::snapshot::ansi(&crate::document::Document { blocks: vec![crate::document::Block::Lines(lines)] }));
+        insta::assert_snapshot!(ansi(lines));
     }
 
     #[cfg(feature = "cli")]
@@ -84,7 +89,24 @@ mod tests {
     fn a_styled_edge_is_drawn_heavy_in_the_theme_colour() {
         let lines = render("flowchart LR\n  A --> B\n  linkStyle 0 stroke:#ff0000,stroke-width:4px", 80, &MRK_DARK.palette).unwrap();
 
-        insta::assert_snapshot!(crate::snapshot::ansi(&crate::document::Document { blocks: vec![crate::document::Block::Lines(lines)] }));
+        insta::assert_snapshot!(ansi(lines));
+    }
+
+    #[cfg(feature = "cli")]
+    #[test]
+    fn a_dashed_edge_style_is_drawn_dashed_in_the_theme_colour() {
+        let lines = render("flowchart LR\n  A --> B\n  linkStyle 0 stroke:#ff0000,stroke-dasharray:3 3", 80, &MRK_DARK.palette).unwrap();
+
+        insta::assert_snapshot!(ansi(lines));
+    }
+
+    #[cfg(feature = "cli")]
+    #[test]
+    fn a_node_given_a_heavy_class_is_drawn_heavy_in_the_theme_colour() {
+        let source = "flowchart LR\n  A --> B\n  classDef hot stroke:#ff0000,stroke-width:4px\n  class A hot";
+        let lines = render(source, 80, &MRK_DARK.palette).unwrap();
+
+        insta::assert_snapshot!(ansi(lines));
     }
 
     #[test]
