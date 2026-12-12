@@ -66,18 +66,15 @@ test('a folder name with parentheses or spaces gives a link that leads back to i
   expect(pathOf(hrefs[0] ?? '')).toBe('/repo/my (notes)/b.md')
 })
 
-test('a line of many list or quote marks is read at once', () => {
-  const start = performance.now()
-
-  expect(hasMermaidFence(`${'* '.repeat(40)}x\n${'> '.repeat(40)}x`)).toBe(false)
-  expect(performance.now() - start).toBeLessThan(50)
+// Sizes a scan that went back over what it read would not finish within the run's own time limit: 40 marks make an
+// exponential fence pattern take 2^40 steps, and 2 MB lines make a quadratic token pattern take hours.
+test('a line of 40 list or quote marks is read', () => {
+  expect(hasMermaidFence(`${'* '.repeat(40)}x\n${'> '.repeat(40)}x\n${'- '.repeat(40)}\`\`\`mermaid`)).toBe(true)
 })
 
-test('a word of 40,000 characters is read at once', async () => {
-  const start = performance.now()
-
-  expect((await link(`${'a'.repeat(40_000)} https://${'b'.repeat(40_000)}`)).hrefs).toEqual([])
-  expect(performance.now() - start).toBeLessThan(50)
+test('lines of 2 MB of words, a URL or paths are read', async () => {
+  expect((await link(`${'a'.repeat(2_000_000)} https://${'b'.repeat(2_000_000)}`)).hrefs).toEqual([])
+  expect((await link(' README.md'.repeat(200_000))).hrefs).toEqual(['file:///repo/README.md'])
 })
 
 test('a link whose path decodes to a control character is not answered', async () => {
@@ -85,8 +82,8 @@ test('a link whose path decodes to a control character is not answered', async (
   expect((await link('The [spec](file:///repo/a%1Bb.md).')).hrefs).toEqual([])
 })
 
-test('a path ending a link text begun on an earlier line is left as written', async () => {
-  const text = '[see the\nREADME.md](https://x.io) and [the\ndocs/a.md][ref]'
+test('a path ending a link text begun on an earlier line is left as written, bare or in code', async () => {
+  const text = '[see the\nREADME.md](https://x.io) and [the\ndocs/a.md][ref] and [see the\n`README.md`](https://x.io)'
 
   expect(await link(text)).toEqual({ text, hrefs: [] })
 })

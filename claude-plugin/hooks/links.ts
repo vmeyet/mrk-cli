@@ -8,10 +8,10 @@ const LIST_ITEM = /^ {0,3}(?:[-*+]|\d+[.)])\s/
 const INDENTED = /^(?: {4}|\t)/
 const REFERENCE_DEFINITION = /^ {0,3}\[[^\]]+\]:/
 // Bracketed text (one nesting deep, with its inline or reference target), a URL, an autolink, a code span, or a bare
-// `.md` path after a space, a bracket, a quote or an emphasis mark, followed by no word, path, extension or the end of a
-// link text begun on an earlier line.
+// `.md` path after a space, a bracket, a quote or an emphasis mark, followed by no word, path or extension.
 const TOKEN =
-  /\[(?:[^[\]\n]|\[[^[\]\n]*\])*\](?:\(([^)\s]*)[^)\n]*\)|\[[^\]\n]*\])?|(?<![\w+.-])[a-zA-Z][\w+.-]*:\/\/\S+|<[a-zA-Z][\w+.-]*:[^\s>]*>|(`+)([^`\n]+?)\2|(?<![^\s([{"'*_])((?:\.{1,2}\/|\/)?[a-zA-Z0-9.-][\w.-]*(?:\/[\w.-]+)*\.md)(?!\.?[a-zA-Z0-9/-]|\.?_\w|[^[\]\n]*\][([])/g
+  /\[(?:[^[\]\n]|\[[^[\]\n]*\])*\](?:\(([^)\s]*)[^)\n]*\)|\[[^\]\n]*\])?|(?<![\w+.-])[a-zA-Z][\w+.-]*:\/\/\S+|<[a-zA-Z][\w+.-]*:[^\s>]*>|(`+)([^`\n]+?)\2|(?<![^\s([{"'*_])((?:\.{1,2}\/|\/)?[a-zA-Z0-9.-][\w.-]*(?:\/[\w.-]+)*\.md)(?!\.?[a-zA-Z0-9/-]|\.?_\w)/g
+const LINK_TEXT_END = /\]\(|\]\[/
 const PATH = /^(?:\.{1,2}\/|\/)?[\w.-]+(?:\/[\w.-]+)*\.md$/
 const FILE_LINK = /^file:\/\/\/.+\.md$/
 const MAX_PRESSABLE_LINKS = 256
@@ -65,9 +65,11 @@ function scanned(text: string, cwd: string): { candidates: Candidate[]; written:
     isInList = isBlank || INDENTED.test(line) ? isInList : LIST_ITEM.test(line)
     previous = isBlank ? 'blank' : isCode ? 'code' : 'text'
     if (!isFenced && !isCode && !REFERENCE_DEFINITION.test(line)) {
+      const openUntil = linkTextEnd(line)
       for (const match of line.matchAll(TOKEN)) {
         const [whole, link, , code, bare] = match
         const [start, end] = [offset + match.index, offset + match.index + whole.length]
+        if (match.index < openUntil) continue
         if (link !== undefined && FILE_LINK.test(link)) written.push(link)
         if (code !== undefined && PATH.test(code)) candidates.push({ start, end, label: whole, file: absolute(code, cwd) })
         if (bare !== undefined) candidates.push({ start, end, label: bare, file: absolute(bare, cwd) })
@@ -77,6 +79,13 @@ function scanned(text: string, cwd: string): { candidates: Candidate[]; written:
   }
 
   return { candidates, written }
+}
+
+/** Where a link text begun on an earlier line ends on this one (`](` or `][` before any `[`), 0 when none does. */
+function linkTextEnd(line: string): number {
+  const end = LINK_TEXT_END.exec(line)?.index ?? -1
+  const opening = line.indexOf('[')
+  return end >= 0 && (opening < 0 || end < opening) ? end : 0
 }
 
 function rewritten(text: string, kept: Candidate[]): string {

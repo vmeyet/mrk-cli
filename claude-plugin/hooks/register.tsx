@@ -27,7 +27,7 @@ let last: { key: string; drawing: Drawing } | undefined
 let newestKey: string | undefined
 const replies = new Map<string, Promise<Linked>>()
 const found = new Set<string>()
-// Paths not there, asked again once the turn ends, since the turn may write them.
+// Paths not there, asked again once a tool call or the turn ends, since either may write them.
 const missing = new Set<string>()
 
 export const register: Register = on => {
@@ -44,9 +44,15 @@ export const register: Register = on => {
     return <Markdown key="reply" text={text} pressableLinks={hrefs} onLinkPress={link => open($, link.href)} />
   })
 
+  on('tool.call', async ($, e, next) => {
+    const result = await next(e)
+    forgetMissing()
+
+    return result
+  })
+
   on('turn.complete', ($, e, next) => {
-    missing.clear()
-    replies.clear()
+    forgetMissing()
 
     return next(e)
   })
@@ -59,7 +65,7 @@ export const register: Register = on => {
       return <Text dimColor>{drawing.error}</Text>
     }
     const { offset, bodyRows } = e.props.scroll
-    const first = Math.max(0, offset - WINDOW_MARGIN_ROWS)
+    const first = Math.min(Math.max(0, offset - WINDOW_MARGIN_ROWS), Math.max(0, drawing.lines.length - bodyRows))
     const end = Math.min(drawing.lines.length, offset + bodyRows + WINDOW_MARGIN_ROWS)
 
     return (
@@ -101,11 +107,13 @@ function isTakenOver(surface: string, isFullscreen: boolean | undefined, reply: 
   return isClickable && reply.isSummary === undefined && reply.text.includes('.md') && !hasMermaidFence(reply.text)
 }
 
-/** The reply's text with its links, worked out once per text: a redraw, or a reply streaming in, asks no more. */
-function linkedReply($: EngineInterface, text: string): Promise<Linked> {
-  const known = replies.get(text) ?? $.session.cwd().then(cwd => linked(text, cwd, path => isFile($, path)))
-  replies.delete(text)
-  replies.set(text, known)
+/** The reply's text with its links, worked out once per directory and text: a redraw asks the files nothing. */
+async function linkedReply($: EngineInterface, text: string): Promise<Linked> {
+  const cwd = await $.session.cwd()
+  const key = JSON.stringify([cwd, text])
+  const known = replies.get(key) ?? linked(text, cwd, path => isFile($, path))
+  replies.delete(key)
+  replies.set(key, known)
   const oldest = replies.size > MAX_LINKED_REPLIES ? replies.keys().next().value : undefined
   if (oldest !== undefined) replies.delete(oldest)
 
@@ -153,15 +161,21 @@ async function draw($: EngineInterface, file: Opened, columns: number): Promise<
   }
 }
 
-/** The layout, its texts stripped of control characters, `undefined` when the call threw. */
+/** The layout, its texts stripped of control characters, `undefined` when the call threw or its answer is no layout. */
 function rendered(mrk: Renderer, markdown: string, columns: number): Drawing | undefined {
+  let answer: string
   try {
-    const drawing = JSON.parse(mrk.render(markdown, columns, THEME)) as Drawing
-    if ('error' in drawing) return { error: withoutControls(drawing.error) }
-    return { lines: drawing.lines.map(line => line.map(span => ({ ...span, text: withoutControls(span.text) }))) }
+    answer = mrk.render(markdown, columns, THEME)
   } catch {
     // A panic aborts the call and may leave the instance broken.
     isBroken = true
+    return undefined
+  }
+  try {
+    const drawing = JSON.parse(answer) as Drawing
+    if ('error' in drawing) return { error: withoutControls(drawing.error) }
+    return { lines: drawing.lines.map(line => line.map(span => ({ ...span, text: withoutControls(span.text) }))) }
+  } catch {
     return undefined
   }
 }
@@ -179,21 +193,30 @@ async function readText($: EngineInterface, path: string, size: number): Promise
 async function isFile($: EngineInterface, path: string): Promise<boolean> {
   if (found.has(path)) return true
   if (missing.has(path)) return false
-  const isThere = await $.fs.stat(path).then(stat => stat.kind === 'file', () => false)
-  if (isThere) found.add(path)
-  else missing.add(path)
+  const isThere = await $.fs.stat(path).then(
+    stat => stat.kind === 'file',
+    (error: unknown) => (error instanceof Error && error.message.endsWith('ENOENT') ? false : undefined),
+  )
+  if (isThere === true) found.add(path)
+  if (isThere === false) missing.add(path)
 
-  return isThere
+  return isThere === true
+}
+
+/** Drops what a written file may change: the paths not found, and the replies they were left out of. */
+function forgetMissing(): void {
+  missing.clear()
+  replies.clear()
 }
 
 /** The renderer, compiled once; a compile that failed is tried again, an instance a call broke started afresh. */
 async function loadRenderer($: EngineInterface): Promise<Renderer | undefined> {
-  renderer ??= $.wasm.compile('../mrk.wasm').then(module => {
-    initSync({ module })
-
-    return { render, minColumns: min_columns(), maxInputBytes: max_input_bytes() }
-  })
   try {
+    renderer ??= $.wasm.compile('../mrk.wasm').then(module => {
+      initSync({ module })
+
+      return { render, minColumns: min_columns(), maxInputBytes: max_input_bytes() }
+    })
     const mrk = await renderer
     if (isBroken) {
       __wbg_reset_state()

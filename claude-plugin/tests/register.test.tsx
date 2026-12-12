@@ -188,9 +188,9 @@ test('a long file draws the lines in and around the window, which a scroll moves
   await ui.unmount()
 })
 
-test('a reply drawn again asks for no directory or file again', async ($, on) => {
+test('a reply drawn again asks for no file again', async ($, on) => {
   let asks = 0
-  on('session.cwd', () => ((asks += 1), { value: '/repo' }))
+  on('session.cwd', () => ({ value: '/repo' }))
   on('fs.stat', (_, e) => ((asks += 1), { value: { kind: e.path === '/repo/README.md' ? 'file' : 'other', size: 6, mtimeMs: 1, isLink: false, version: 1 } }))
   const ui = await $.ui.mount(reply('Read `README.md`, not `gone.md`.'))
   const asked = asks
@@ -198,6 +198,34 @@ test('a reply drawn again asks for no directory or file again', async ($, on) =>
 
   expect(asked).toBeGreaterThan(0)
   expect(asks).toBe(asked)
+  await ui.unmount()
+})
+
+test('a window past the end of a shorter layout draws its last lines', async ($, on) => {
+  engine(on)
+  const ui = await $.ui.mount(reply('Read `README.md`.'))
+  await $.ui.press({ plugin: 'mrk', key: 'reply', link: { href: 'file:///repo/README.md' } })
+  const pane = await $.ui.mount({ ...PANE, props: { ...PANE.props, scroll: { offset: 3000, bodyRows: 20 } } })
+
+  expect(await pane.find({ type: 'Text', text: 'mrk' })).toBeDefined()
+  expect((await pane.find({ type: 'Box', key: 'above' }))?.props['height']).toBe(0)
+  await pane.unmount()
+  await ui.unmount()
+})
+
+test('a file a tool call writes after the reply named it becomes a link', async ($, on) => {
+  const files: Record<string, string> = { ...FILES }
+  engine(on, files)
+  on('tool.call', () => ({ result: {} }))
+  const text = 'I will write `docs/plan.md`.'
+  const ui = await $.ui.mount(reply(text))
+  expect(await ui.keepsBeneath()).toBe(true)
+
+  files['/repo/docs/plan.md'] = '# Plan\n'
+  await $.tool.call({ tool: 'Write', file_path: '/repo/docs/plan.md', content: '# Plan\n' })
+  await ui.redraw({ text, isFirstOfReply: true })
+
+  expect((await ui.find({ type: 'Markdown' }))?.props['pressableLinks']).toEqual(['file:///repo/docs/plan.md'])
   await ui.unmount()
 })
 
