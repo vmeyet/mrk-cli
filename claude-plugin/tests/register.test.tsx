@@ -39,11 +39,22 @@ test('a file link to a .md file already written is answered as it stands', async
   await ui.unmount()
 })
 
-test('a reply with a fenced block is left to the engine, so its CodeBlock hooks still draw the block', async ($, on) => {
+test('a reply with a mermaid block is left to the engine, so a CodeBlock hook such as vt-mermaid\'s still draws it', async ($, on) => {
   engine(on)
   const ui = await $.ui.mount(reply('Read `README.md`:\n\n```mermaid\nflowchart LR\n  A --> B\n```'))
 
   expect(await ui.keepsBeneath()).toBe(true)
+  await ui.unmount()
+})
+
+test('a reply with another fenced block is taken over, its paths outside the block linked', async ($, on) => {
+  engine(on)
+  const text = 'Read `README.md`:\n\n```ts\nimport \'README.md\'\n```'
+  const ui = await $.ui.mount(reply(text))
+
+  const markdown = await ui.find({ type: 'Markdown' })
+  expect(markdown?.props['text']).toBe(text.replace('`README.md`:', '[`README.md`](file:///repo/README.md):'))
+  expect(markdown?.props['pressableLinks']).toEqual(['file:///repo/README.md'])
   await ui.unmount()
 })
 

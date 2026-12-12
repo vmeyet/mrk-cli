@@ -14,7 +14,8 @@ At the prompt of a Claude Code session in the terminal:
 
 - In the fullscreen transcript, a plain click on a `.md` file Claude names, in a code span or as a bare path, opens it in the pane; a ctrl, alt or cmd click opens it as before.
 - Every other link, such as a `.png`, keeps Claude Code's own behaviour, and so does every reply outside the fullscreen terminal.
-- A reply with a fenced block, or a summary, stays Claude Code's own, so other mods still draw its blocks (vt-mermaid's diagrams): its paths open Claude Code's file pane.
+- A reply with a `mermaid` block, or a summary, stays Claude Code's own, so vt-mermaid still draws its diagrams: its paths open Claude Code's file pane.
+  In a reply the mod draws, another mod's drawing of a fence in another language does not run: Claude Code raises no event a mod can answer for a click on a link it drew itself.
 - A width change lays the file out again; a pane under 20 columns, a file over 8 MiB or one that cannot be read shows a short dim line instead.
 - The pane draws in `mrk-dark`: Claude Code does not say whether its theme is light or dark.
 

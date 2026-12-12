@@ -3,7 +3,7 @@ export type Linked = { text: string; hrefs: string[] }
 
 type Candidate = { start: number; end: number; label: string; file: string }
 
-const FENCE = /^(?:\s*(?:>|[-*+]|\d+[.)])\s*)*(?:`{3,}|~{3,})/
+const FENCE = /^(?:\s*(?:>|[-*+]|\d+[.)])\s*)*(`{3,}|~{3,})(.*)$/
 const LIST_ITEM = /^ {0,3}(?:[-*+]|\d+[.)])\s/
 const INDENTED = /^(?: {4}|\t)/
 const REFERENCE_DEFINITION = /^ {0,3}\[[^\]]+\]:/
@@ -16,15 +16,15 @@ const FILE_LINK = /^file:\/\/\/.+\.md$/
 const MAX_PRESSABLE_LINKS = 256
 const MAX_PRESSABLE_LINK_LENGTH = 2048
 
-/** Whether the text holds a fenced block, in a quote or a list item too. */
-export function hasFence(text: string): boolean {
-  return lines(text).some(line => FENCE.test(line))
+/** Whether the text holds a `mermaid` fenced block, in a quote or a list item too. */
+export function hasMermaidFence(text: string): boolean {
+  return text.split('\n').some(line => language(FENCE.exec(withoutReturn(line))?.[2]) === 'mermaid')
 }
 
 /**
  * Makes each `.md` path the text names, in a code span or bare, into a link to the file, when `isFile` says the file is
- * there; relative paths resolve against `cwd`. Indented code, bracketed text, URLs and reference definitions are left
- * as written, a `file:` link to a `.md` file already written joining the links a press answers.
+ * there; relative paths resolve against `cwd`. Fenced and indented code, bracketed text, URLs and reference definitions
+ * are left as written, a `file:` link to a `.md` file already written joining the links a press answers.
  */
 export async function linked(text: string, cwd: string, isFile: (path: string) => Promise<boolean>): Promise<Linked> {
   const { candidates, written } = scanned(text, cwd)
@@ -59,12 +59,17 @@ function scanned(text: string, cwd: string): { candidates: Candidate[]; written:
   let offset = 0
   let previous: 'blank' | 'code' | 'text' = 'blank'
   let isInList = false
+  let fence: string | undefined
   for (const line of text.split('\n')) {
+    const [, marks, info = ''] = FENCE.exec(withoutReturn(line)) ?? []
+    const isFenced = fence !== undefined || marks !== undefined
+    const closes = fence !== undefined && marks !== undefined && marks[0] === fence[0] && marks.length >= fence.length && info.trim() === ''
+    fence = fence === undefined ? marks : closes ? undefined : fence
     const isBlank = line.trim() === ''
     const isCode: boolean = INDENTED.test(line) && !isInList && (previous === 'blank' || previous === 'code')
     isInList = isBlank || INDENTED.test(line) ? isInList : LIST_ITEM.test(line)
     previous = isBlank ? 'blank' : isCode ? 'code' : 'text'
-    if (!isCode && !REFERENCE_DEFINITION.test(line)) {
+    if (!isFenced && !isCode && !REFERENCE_DEFINITION.test(line)) {
       for (const match of line.matchAll(TOKEN)) {
         const [whole, link, , code, bare] = match
         const [start, end] = [offset + match.index, offset + match.index + whole.length]
@@ -90,8 +95,13 @@ function rewritten(text: string, kept: Candidate[]): string {
   return result + text.slice(from)
 }
 
-function lines(text: string): string[] {
-  return text.split('\n').map(line => line.replace(/\r$/, ''))
+/** The first word of a fence's info string, lower-cased. */
+function language(info: string | undefined): string | undefined {
+  return info?.trim().split(/\s/)[0]?.toLowerCase()
+}
+
+function withoutReturn(line: string): string {
+  return line.replace(/\r$/, '')
 }
 
 function absolute(path: string, cwd: string): string {

@@ -3,7 +3,7 @@ import type { EngineInterface, Register } from 'claude-code'
 
 import { __wbg_reset_state, initSync, max_input_bytes, min_columns, render } from '../mrk.js'
 import type { Opened } from '../types'
-import { hasFence, linked, pathOf } from './links'
+import { hasMermaidFence, linked, pathOf } from './links'
 
 type Span = { text: string; fg?: string; bg?: string; bold?: boolean; italic?: boolean; underline?: boolean; strike?: boolean; dim?: boolean }
 type Drawing = { lines: Span[][] } | { error: string }
@@ -73,12 +73,12 @@ export const register: Register = on => {
 
 /**
  * Whether the mod draws the reply itself: in the fullscreen terminal, where a plain click reaches it, and only a reply
- * naming a Markdown file. Its own `Markdown` would skip the `CodeBlock` hooks of a fenced block, which ask the engine's
- * drawing, and a summary's mark, so those stay the engine's.
+ * naming a Markdown file. Its own `Markdown` skips the `CodeBlock` hooks the engine asks, and a summary's mark, so a
+ * reply holding a diagram vt-mermaid draws, and a summary, stay the engine's.
  */
 function isTakenOver(surface: string, isFullscreen: boolean | undefined, reply: { text: string; isSummary?: true }): boolean {
   const isClickable = surface === 'terminal' && isFullscreen === true
-  return isClickable && reply.isSummary === undefined && reply.text.includes('.md') && !hasFence(reply.text)
+  return isClickable && reply.isSummary === undefined && reply.text.includes('.md') && !hasMermaidFence(reply.text)
 }
 
 async function open($: EngineInterface, link: string): Promise<void> {

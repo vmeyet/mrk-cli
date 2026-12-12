@@ -1,6 +1,6 @@
 import { expect, test } from 'claude-code/testing'
 
-import { hasFence, linked, pathOf } from '../hooks/links'
+import { hasMermaidFence, linked, pathOf } from '../hooks/links'
 
 const FILES = new Set(['/repo/README.md', '/repo/docs/a.md', '/repo/my (notes)/b.md'])
 const isFile = async (path: string) => FILES.has(path)
@@ -26,11 +26,17 @@ test('an angle bracket in prose hides no path', async () => {
   expect((await link('a < b, see README.md > c')).hrefs).toEqual(['file:///repo/README.md'])
 })
 
-test('a fence opens in a quote, a list item or a line ending in a carriage return', () => {
-  expect(hasFence('> ```\n> cat README.md\n> ```')).toBe(true)
-  expect(hasFence('- ~~~\n  x\n  ~~~')).toBe(true)
-  expect(hasFence('Read it:\r\n```sh\r\ncat README.md\r\n```\r\n')).toBe(true)
-  expect(hasFence('Inline ``` is no fence, nor `README.md`.')).toBe(false)
+test('a mermaid fence is found in a quote, a list item or a line ending in a carriage return, its language in any case', () => {
+  expect(hasMermaidFence('> ```mermaid\n> flowchart LR\n> ```')).toBe(true)
+  expect(hasMermaidFence('- ~~~ Mermaid title\n  flowchart LR\n  ~~~')).toBe(true)
+  expect(hasMermaidFence('Read it:\r\n```mermaid\r\nflowchart LR\r\n```\r\n')).toBe(true)
+  expect(hasMermaidFence('```ts\nconst a = 1\n```\n\nInline ```mermaid``` is no fence.')).toBe(false)
+})
+
+test('a path inside a fenced block, in a quote or after CRLF lines too, is left as written', async () => {
+  const text = 'Run:\r\n```sh\r\ncat README.md\r\n```\r\n> ~~~\n> cat docs/a.md\n> ~~~\n\n````\n```sh\ncat README.md\n```\n````'
+
+  expect(await link(text)).toEqual({ text, hrefs: [] })
 })
 
 test('indented code is left as written, an indented list item line is not', async () => {
