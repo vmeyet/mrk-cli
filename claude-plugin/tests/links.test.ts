@@ -65,3 +65,29 @@ test('a folder name with parentheses or spaces gives a link that leads back to i
   expect(hrefs).toEqual(['file:///repo/my%20%28notes%29/b.md'])
   expect(pathOf(hrefs[0] ?? '')).toBe('/repo/my (notes)/b.md')
 })
+
+test('a line of many list or quote marks is read at once', () => {
+  const start = performance.now()
+
+  expect(hasMermaidFence(`${'* '.repeat(40)}x\n${'> '.repeat(40)}x`)).toBe(false)
+  expect(performance.now() - start).toBeLessThan(50)
+})
+
+test('a word of 40,000 characters is read at once', async () => {
+  const start = performance.now()
+
+  expect((await link(`${'a'.repeat(40_000)} https://${'b'.repeat(40_000)}`)).hrefs).toEqual([])
+  expect(performance.now() - start).toBeLessThan(50)
+})
+
+test('a link whose path decodes to a control character is not answered', async () => {
+  expect(pathOf('file:///repo/a%0Ab.md')).toBeUndefined()
+  expect((await link('The [spec](file:///repo/a%1Bb.md).')).hrefs).toEqual([])
+})
+
+test('a path ending a link text begun on an earlier line is left as written', async () => {
+  const text = '[see the\nREADME.md](https://x.io) and [the\ndocs/a.md][ref]'
+
+  expect(await link(text)).toEqual({ text, hrefs: [] })
+})
+

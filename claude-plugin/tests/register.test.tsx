@@ -170,3 +170,34 @@ test('control characters in the file never reach a text', async ($, on) => {
   await pane.unmount()
   await ui.unmount()
 })
+
+test('a long file draws the lines in and around the window, which a scroll moves', async ($, on) => {
+  const items = Array.from({ length: 5000 }, (_, index) => `- item ${index}`).join('\n')
+  engine(on, { '/repo/long.md': items })
+  const ui = await $.ui.mount(reply('Read `long.md`.'))
+  await $.ui.press({ plugin: 'mrk', key: 'reply', link: { href: 'file:///repo/long.md' } })
+  const pane = await $.ui.mount(PANE)
+
+  expect(JSON.stringify(await pane.drawn()).length).toBeLessThan(100_000)
+  expect(await pane.find({ type: 'Text', text: 'item 0' })).toBeDefined()
+  expect(await pane.find({ type: 'Text', text: 'item 3000' })).toBeUndefined()
+  await pane.redraw({ ...PANE.props, scroll: { offset: 3000, bodyRows: 20 } })
+  expect(await pane.find({ type: 'Text', text: 'item 3000' })).toBeDefined()
+  expect(await pane.find({ type: 'Text', text: 'item 0' })).toBeUndefined()
+  await pane.unmount()
+  await ui.unmount()
+})
+
+test('a reply drawn again asks for no directory or file again', async ($, on) => {
+  let asks = 0
+  on('session.cwd', () => ((asks += 1), { value: '/repo' }))
+  on('fs.stat', (_, e) => ((asks += 1), { value: { kind: e.path === '/repo/README.md' ? 'file' : 'other', size: 6, mtimeMs: 1, isLink: false, version: 1 } }))
+  const ui = await $.ui.mount(reply('Read `README.md`, not `gone.md`.'))
+  const asked = asks
+  await ui.redraw({ text: 'Read `README.md`, not `gone.md`.', isFirstOfReply: true })
+
+  expect(asked).toBeGreaterThan(0)
+  expect(asks).toBe(asked)
+  await ui.unmount()
+})
+

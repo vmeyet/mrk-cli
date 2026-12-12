@@ -4,6 +4,7 @@ import type { EngineInterface, Register } from 'claude-code'
 import { __wbg_reset_state, initSync, max_input_bytes, min_columns, render } from '../mrk.js'
 import type { Opened } from '../types'
 import { hasMermaidFence, linked, pathOf } from './links'
+import type { Linked } from './links'
 
 type Span = { text: string; fg?: string; bg?: string; bold?: boolean; italic?: boolean; underline?: boolean; strike?: boolean; dim?: boolean }
 type Drawing = { lines: Span[][] } | { error: string }
@@ -13,6 +14,9 @@ const PANE = 'mrk'
 // Claude Code does not say whether its theme is light or dark.
 const THEME = 'dark'
 const MAX_BYTES_PER_READ = 4 * 1024 * 1024
+const MAX_LINKED_REPLIES = 64
+// The lines drawn above and below the window, so a scroll shows drawn lines while the pane is asked again.
+const WINDOW_MARGIN_ROWS = 40
 
 // Change the tag when `Opened` changes: it declines what an earlier version stored, which outlives a reload.
 const opened = atom({ plugin: 'mrk', key: 'opened' } as const, null, { shape: 'opened-1' })
@@ -21,14 +25,17 @@ let renderer: Promise<Renderer> | undefined
 let isBroken = false
 let last: { key: string; drawing: Drawing } | undefined
 let newestKey: string | undefined
-const files = new Set<string>()
+const replies = new Map<string, Promise<Linked>>()
+const found = new Set<string>()
+// Paths not there, asked again once the turn ends, since the turn may write them.
+const missing = new Set<string>()
 
 export const register: Register = on => {
   on('ui.render', { component: 'AssistantMessage' }, async ($, e, next) => {
     if (!isTakenOver(e.surface, e.viewport?.isFullscreen, e.props)) {
       return next(e)
     }
-    const { text, hrefs } = await linked(e.props.text, await $.session.cwd(), path => isFile($, path))
+    const { text, hrefs } = await linkedReply($, e.props.text)
     if (hrefs.length === 0) {
       return next(e)
     }
@@ -37,22 +44,34 @@ export const register: Register = on => {
     return <Markdown key="reply" text={text} pressableLinks={hrefs} onLinkPress={link => open($, link.href)} />
   })
 
+  on('turn.complete', ($, e, next) => {
+    missing.clear()
+    replies.clear()
+
+    return next(e)
+  })
+
   on('ui.render', { component: 'Pane', requestId: PANE }, async ($, e) => {
     const { Box, Text } = $.ui.resolve(e)
     const file = await read($, opened)
     const drawing = file === null ? { error: 'No file opened.' } : await draw($, file, e.props.bodyColumns)
     if ('error' in drawing) {
-      return <Text dimColor>{withoutControls(drawing.error)}</Text>
+      return <Text dimColor>{drawing.error}</Text>
     }
+    const { offset, bodyRows } = e.props.scroll
+    const first = Math.max(0, offset - WINDOW_MARGIN_ROWS)
+    const end = Math.min(drawing.lines.length, offset + bodyRows + WINDOW_MARGIN_ROWS)
 
     return (
       <Box flexDirection="column">
-        {drawing.lines.map(line => (
-          <Text>
+        <Box key="above" height={first} />
+        {drawing.lines.slice(first, end).map((line, index) => (
+          <Text key={`line-${first + index}`}>
             {line.length === 0
               ? ' '
-              : line.map(span => (
+              : line.map((span, column) => (
                   <Text
+                    key={`span-${column}`}
                     color={span.fg}
                     backgroundColor={span.bg}
                     bold={span.bold}
@@ -61,11 +80,12 @@ export const register: Register = on => {
                     strikethrough={span.strike}
                     dimColor={span.dim}
                   >
-                    {withoutControls(span.text)}
+                    {span.text}
                   </Text>
                 ))}
           </Text>
         ))}
+        <Box key="below" height={drawing.lines.length - end} />
       </Box>
     )
   })
@@ -81,6 +101,17 @@ function isTakenOver(surface: string, isFullscreen: boolean | undefined, reply: 
   return isClickable && reply.isSummary === undefined && reply.text.includes('.md') && !hasMermaidFence(reply.text)
 }
 
+/** The reply's text with its links, worked out once per text: a redraw, or a reply streaming in, asks no more. */
+function linkedReply($: EngineInterface, text: string): Promise<Linked> {
+  const known = replies.get(text) ?? $.session.cwd().then(cwd => linked(text, cwd, path => isFile($, path)))
+  replies.delete(text)
+  replies.set(text, known)
+  const oldest = replies.size > MAX_LINKED_REPLIES ? replies.keys().next().value : undefined
+  if (oldest !== undefined) replies.delete(oldest)
+
+  return known
+}
+
 async function open($: EngineInterface, link: string): Promise<void> {
   const path = pathOf(link)
   if (path === undefined) return
@@ -91,7 +122,7 @@ async function open($: EngineInterface, link: string): Promise<void> {
 
 /** The file laid out `columns` wide, the last one kept until the file, the width or the theme changes. */
 async function draw($: EngineInterface, file: Opened, columns: number): Promise<Drawing> {
-  const mrk = await loadRenderer($).catch(() => undefined)
+  const mrk = await loadRenderer($)
   if (mrk === undefined) {
     return { error: 'mrk could not start.' }
   }
@@ -101,7 +132,7 @@ async function draw($: EngineInterface, file: Opened, columns: number): Promise<
     }
     const { size, mtimeMs } = await $.fs.stat(file.path)
     if (size > mrk.maxInputBytes) {
-      return { error: `${file.name} is larger than mrk reads.` }
+      return { error: `${withoutControls(file.name)} is larger than mrk reads.` }
     }
     const key = JSON.stringify([file.path, mtimeMs, columns, THEME])
     if (last?.key === key) {
@@ -109,23 +140,29 @@ async function draw($: EngineInterface, file: Opened, columns: number): Promise<
     }
     newestKey = key
     const drawing = rendered(mrk, await readText($, file.path, size), columns)
+    if (drawing === undefined) {
+      return { error: 'mrk could not draw the file.' }
+    }
     if (newestKey === key) {
       last = { key, drawing }
     }
 
     return drawing
   } catch {
-    return { error: `${file.name} could not be read.` }
+    return { error: `${withoutControls(file.name)} could not be read.` }
   }
 }
 
-function rendered(mrk: Renderer, markdown: string, columns: number): Drawing {
+/** The layout, its texts stripped of control characters, `undefined` when the call threw. */
+function rendered(mrk: Renderer, markdown: string, columns: number): Drawing | undefined {
   try {
-    return JSON.parse(mrk.render(markdown, columns, THEME)) as Drawing
+    const drawing = JSON.parse(mrk.render(markdown, columns, THEME)) as Drawing
+    if ('error' in drawing) return { error: withoutControls(drawing.error) }
+    return { lines: drawing.lines.map(line => line.map(span => ({ ...span, text: withoutControls(span.text) }))) }
   } catch {
     // A panic aborts the call and may leave the instance broken.
     isBroken = true
-    return { error: 'mrk could not draw the file.' }
+    return undefined
   }
 }
 
@@ -139,34 +176,35 @@ async function readText($: EngineInterface, path: string, size: number): Promise
   return new TextDecoder().decode(bytes)
 }
 
-/** Whether a file is at `path`, a file found being kept: one not there yet may be written later in the session. */
 async function isFile($: EngineInterface, path: string): Promise<boolean> {
-  if (files.has(path)) return true
+  if (found.has(path)) return true
+  if (missing.has(path)) return false
   const isThere = await $.fs.stat(path).then(stat => stat.kind === 'file', () => false)
-  if (isThere) files.add(path)
+  if (isThere) found.add(path)
+  else missing.add(path)
 
   return isThere
 }
 
 /** The renderer, compiled once; a compile that failed is tried again, an instance a call broke started afresh. */
-function loadRenderer($: EngineInterface): Promise<Renderer> {
-  renderer ??= $.wasm.compile('../mrk.wasm').then(
-    module => {
-      initSync({ module })
+async function loadRenderer($: EngineInterface): Promise<Renderer | undefined> {
+  renderer ??= $.wasm.compile('../mrk.wasm').then(module => {
+    initSync({ module })
 
-      return { render, minColumns: min_columns(), maxInputBytes: max_input_bytes() }
-    },
-    (error: unknown) => {
-      renderer = undefined
-      throw error
-    },
-  )
-  if (isBroken) {
-    __wbg_reset_state()
-    isBroken = false
+    return { render, minColumns: min_columns(), maxInputBytes: max_input_bytes() }
+  })
+  try {
+    const mrk = await renderer
+    if (isBroken) {
+      __wbg_reset_state()
+      isBroken = false
+    }
+
+    return mrk
+  } catch {
+    renderer = undefined
+    return undefined
   }
-
-  return renderer
 }
 
 // Texts quote the untrusted file: a control character would reach the terminal as an escape.

@@ -3,14 +3,15 @@ export type Linked = { text: string; hrefs: string[] }
 
 type Candidate = { start: number; end: number; label: string; file: string }
 
-const FENCE = /^(?:\s*(?:>|[-*+]|\d+[.)])\s*)*(`{3,}|~{3,})(.*)$/
+const FENCE = /^(?:[ \t]*(?:>|[-*+]|\d+[.)]))*[ \t]*(`{3,}|~{3,})(.*)$/
 const LIST_ITEM = /^ {0,3}(?:[-*+]|\d+[.)])\s/
 const INDENTED = /^(?: {4}|\t)/
 const REFERENCE_DEFINITION = /^ {0,3}\[[^\]]+\]:/
 // Bracketed text (one nesting deep, with its inline or reference target), a URL, an autolink, a code span, or a bare
-// `.md` path after a space, a bracket, a quote or an emphasis mark, followed by no word, path or extension.
+// `.md` path after a space, a bracket, a quote or an emphasis mark, followed by no word, path, extension or the end of a
+// link text begun on an earlier line.
 const TOKEN =
-  /\[(?:[^[\]\n]|\[[^[\]\n]*\])*\](?:\(([^)\s]*)[^)\n]*\)|\[[^\]\n]*\])?|[a-zA-Z][\w+.-]*:\/\/\S+|<[a-zA-Z][\w+.-]*:[^\s>]*>|(`+)([^`\n]+?)\2|(?<![^\s([{"'*_])((?:\.{1,2}\/|\/)?[a-zA-Z0-9.-][\w.-]*(?:\/[\w.-]+)*\.md)(?!\.?[a-zA-Z0-9/-]|\.?_\w)/g
+  /\[(?:[^[\]\n]|\[[^[\]\n]*\])*\](?:\(([^)\s]*)[^)\n]*\)|\[[^\]\n]*\])?|(?<![\w+.-])[a-zA-Z][\w+.-]*:\/\/\S+|<[a-zA-Z][\w+.-]*:[^\s>]*>|(`+)([^`\n]+?)\2|(?<![^\s([{"'*_])((?:\.{1,2}\/|\/)?[a-zA-Z0-9.-][\w.-]*(?:\/[\w.-]+)*\.md)(?!\.?[a-zA-Z0-9/-]|\.?_\w|[^[\]\n]*\][([])/g
 const PATH = /^(?:\.{1,2}\/|\/)?[\w.-]+(?:\/[\w.-]+)*\.md$/
 const FILE_LINK = /^file:\/\/\/.+\.md$/
 const MAX_PRESSABLE_LINKS = 256
@@ -30,27 +31,21 @@ export async function linked(text: string, cwd: string, isFile: (path: string) =
   const { candidates, written } = scanned(text, cwd)
   const files = [...new Set(candidates.map(candidate => candidate.file))].slice(0, MAX_PRESSABLE_LINKS)
   const found = new Set((await Promise.all(files.map(async file => ((await isFile(file)) ? file : undefined)))).filter(isDefined))
-  const answered = new Set<string>()
-  written.filter(link => pathOf(link) !== undefined).forEach(link => answers(answered, link))
-  const kept = candidates.filter(candidate => found.has(candidate.file) && answers(answered, href(candidate.file)))
+  const links = [...written.filter(link => pathOf(link) !== undefined), ...candidates.filter(candidate => found.has(candidate.file)).map(candidate => href(candidate.file))]
+  const answered = new Set([...new Set(links)].filter(link => link.length <= MAX_PRESSABLE_LINK_LENGTH).slice(0, MAX_PRESSABLE_LINKS))
+  const kept = candidates.filter(candidate => answered.has(href(candidate.file)))
 
   return { text: rewritten(text, kept), hrefs: [...answered] }
 }
 
-/** The absolute path a pressed link names, `undefined` when its escapes do not decode. */
+/** The absolute path a pressed link names, `undefined` when its escapes do not decode or decode to a control character. */
 export function pathOf(link: string): string | undefined {
   try {
-    return decodeURIComponent(new URL(link).pathname)
+    const path = decodeURIComponent(new URL(link).pathname)
+    return /\p{Cc}/u.test(path) ? undefined : path
   } catch {
     return undefined
   }
-}
-
-/** Whether a press can answer `link`, which joins the answered ones while there is room. */
-function answers(answered: Set<string>, link: string): boolean {
-  const hasRoom = answered.size < MAX_PRESSABLE_LINKS && link.length <= MAX_PRESSABLE_LINK_LENGTH
-  if (hasRoom) answered.add(link)
-  return answered.has(link)
 }
 
 function scanned(text: string, cwd: string): { candidates: Candidate[]; written: string[] } {
