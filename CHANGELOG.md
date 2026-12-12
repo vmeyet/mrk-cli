@@ -5,6 +5,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+## [0.13.0] - 2026-12-12
+
 ### Breaking changes for library users
 
 - Pictures move behind the new default `images` feature, with mermaid-rs-renderer, resvg and the fonts: a library user with `default-features = false` adds `features = ["images"]` to keep them.
@@ -14,7 +16,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 - `Rgb::hex` writes a colour as `#rrggbb`.
 - `document::check_width` with `MIN_CHOSEN_WIDTH` and `MAX_CHOSEN_WIDTH`, and `markdown::MAX_INPUT_BYTES`: the bounds `mrk` applies to a width and an input.
-- `wasm/` builds mrk for WebAssembly, drawing Markdown as JSON rows of styled runs, for a Claude Code mod; on WebAssembly syntect reads with fancy-regex, which leaves out a few syntaxes.
+- `wasm/` builds mrk for WebAssembly, drawing Markdown as JSON lines of spans, for the Claude Code plugin; on WebAssembly syntect reads with fancy-regex, which leaves out a few syntaxes.
+- The Claude Code plugin in `claude-plugin/`: a plain click on a `.md` path in the fullscreen transcript opens the file drawn by mrk in a side pane; install it with `/plugin install mrk --marketplace vmeyet/claude-plugins`.
 
 ### Changed
 
@@ -278,6 +281,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 - Every byte written to the terminal passes one sanitizer; links are filtered by scheme and length; input and diagrams are size-capped.
 
+[0.13.0]: https://github.com/vmeyet/mrk-cli/compare/v0.12.0...v0.13.0
 [0.12.0]: https://github.com/vmeyet/mrk-cli/compare/v0.11.0...v0.12.0
 [0.11.0]: https://github.com/vmeyet/mrk-cli/compare/v0.10.0...v0.11.0
 [0.10.0]: https://github.com/vmeyet/mrk-cli/compare/v0.9.0...v0.10.0

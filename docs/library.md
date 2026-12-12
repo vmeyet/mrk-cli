@@ -9,7 +9,7 @@ The default `images` feature draws Mermaid diagrams and jumbo titles as PNG pict
 Turn `cli` off to leave the terminal out with its dependencies, keeping pictures:
 
 ```toml
-mrk-cli = { version = "0.12", default-features = false, features = ["images"] }
+mrk-cli = { version = "0.13", default-features = false, features = ["images"] }
 ```
 
 ```rust
