@@ -1,6 +1,18 @@
 /* tslint:disable */
 /* eslint-disable */
 
+export function __wbg_reset_state(): void;
+
+/**
+ * The most Markdown `render` reads, in bytes of UTF-8, so a host reads no more of a file.
+ */
+export function max_input_bytes(): number;
+
+/**
+ * The narrowest `columns` `render` lays out, so a host skips the call below it.
+ */
+export function min_columns(): number;
+
 /**
  * Lays `markdown` out `columns` wide in `theme` (a theme name, or `dark` or `light` for mrk's own pair), as the JSON
  * the crate's doc describes.
@@ -11,6 +23,8 @@ export type InitInput = RequestInfo | URL | Response | BufferSource | WebAssembl
 
 export interface InitOutput {
     readonly memory: WebAssembly.Memory;
+    readonly max_input_bytes: () => number;
+    readonly min_columns: () => number;
     readonly render: (a: number, b: number, c: number, d: number, e: number, f: number) => void;
     readonly __wbindgen_externrefs: WebAssembly.Table;
     readonly __wbindgen_add_to_stack_pointer: (a: number) => number;

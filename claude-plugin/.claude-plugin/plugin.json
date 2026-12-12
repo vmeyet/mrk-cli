@@ -1,0 +1,9 @@
+{
+  "name": "mrk",
+  "version": "0.1.0",
+  "description": "Opens a Markdown file Claude names in a side pane, drawn by mrk, on a plain click in the fullscreen transcript.",
+  "author": { "name": "vmeyet" },
+  "repository": "https://github.com/vmeyet/mrk-cli",
+  "license": "MIT",
+  "types": "./types/index.d.ts"
+}
