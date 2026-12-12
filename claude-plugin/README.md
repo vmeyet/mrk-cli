@@ -7,7 +7,8 @@ A Claude Code mod that opens a Markdown file a reply names in a pane beside the 
 At the prompt of a Claude Code session in the terminal:
 
 ```text
-/plugin install mrk --marketplace vmeyet/claude-plugins
+/plugin marketplace add vmeyet/claude-plugins
+/plugin install mrk@vmeyet
 ```
 
 ## What it does
