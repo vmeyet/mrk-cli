@@ -1,9 +1,30 @@
 {
   "name": "mrk",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "Opens a Markdown file Claude names in a side pane, drawn by mrk, on a plain click in the fullscreen transcript.",
   "author": { "name": "vmeyet" },
   "repository": "https://github.com/vmeyet/mrk-cli",
   "license": "MIT",
-  "types": "./types/index.d.ts"
+  "types": "./types/index.d.ts",
+  "userConfig": {
+    "theme": {
+      "type": "string",
+      "title": "Theme",
+      "description": "The colours the pane draws the file in.",
+      "options": [
+        "mrk-dark",
+        "mrk-light",
+        "catppuccin-mocha",
+        "catppuccin-latte",
+        "tokyo-night",
+        "nord",
+        "dracula",
+        "gruvbox-dark",
+        "gruvbox-light",
+        "github-dark",
+        "github-light"
+      ],
+      "default": "mrk-dark"
+    }
+  }
 }

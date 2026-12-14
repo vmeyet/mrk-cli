@@ -5,6 +5,10 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+### Added
+
+- The Claude Code plugin's pane draws in the theme you pick, at install or in `/config`; `mrk-dark` by default.
+
 ## [0.13.0] - 2026-12-12
 
 ### Breaking changes for library users

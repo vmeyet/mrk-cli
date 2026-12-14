@@ -195,6 +195,19 @@ mod tests {
     }
 
     #[test]
+    fn the_mod_offers_every_theme_mrk_ships_and_each_lays_out() {
+        let manifest: Value = serde_json::from_str(include_str!("../../claude-plugin/.claude-plugin/plugin.json")).unwrap();
+        let theme_field = &manifest["userConfig"]["theme"];
+        let offered: Vec<&str> = theme_field["options"].as_array().unwrap().iter().map(|name| name.as_str().unwrap()).collect();
+
+        assert_eq!(offered, theme::names().collect::<Vec<_>>());
+        assert_eq!(theme_field["default"], json!(theme::MRK_DARK.name));
+        for name in offered {
+            assert!(rendered_in("# T", 40, name).get("lines").is_some(), "{name}");
+        }
+    }
+
+    #[test]
     fn an_unknown_theme_is_an_error_without_its_controls() {
         assert_eq!(rendered_in("# T", 40, "no\u{1b}pe"), json!({ "error": "no theme is called nope" }));
     }

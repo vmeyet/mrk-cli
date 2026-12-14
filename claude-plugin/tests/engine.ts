@@ -26,6 +26,16 @@ export async function span(ui: Pick<Mounted, 'findAll'>, text: string) {
   return texts.find(found => found.children.every(child => typeof child === 'string'))
 }
 
+type Drawn = { props: Record<string, unknown>; children: unknown[] }
+
+const isDrawn = (child: unknown): child is Drawn => typeof child === 'object' && child !== null && 'props' in child && 'children' in child
+
+/** The line showing `text`, as its spans: each one's text and style. */
+export async function styledLine(ui: Pick<Mounted, 'find'>, text: string) {
+  const line = await ui.find({ type: 'Text', text })
+  return line?.children.filter(isDrawn).map(drawn => ({ text: drawn.children.join(''), ...drawn.props }))
+}
+
 /** The engine beneath the plugin: a project at `/repo` holding `files`, and a pane that always opens. Counts the reads. */
 export function engine(on: On, files: Readonly<Record<string, string>> = FILES, size?: number) {
   const reads: string[] = []

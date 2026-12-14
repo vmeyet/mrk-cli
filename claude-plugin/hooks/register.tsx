@@ -11,8 +11,7 @@ type Drawing = { lines: Span[][] } | { error: string }
 type Renderer = { render: typeof render; minColumns: number; maxInputBytes: number }
 
 const PANE = 'mrk'
-// Claude Code does not say whether its theme is light or dark.
-const THEME = 'dark'
+const DEFAULT_THEME = 'mrk-dark'
 const MAX_BYTES_PER_READ = 4 * 1024 * 1024
 const MAX_LINKED_REPLIES = 64
 // The lines drawn above and below the window, so a scroll shows drawn lines while the pane is asked again.
@@ -30,7 +29,9 @@ const found = new Set<string>()
 // Paths not there, asked again once a tool call or the turn ends, since either may write them.
 const missing = new Set<string>()
 
-export const register: Register = on => {
+export const register: Register = (on, options) => {
+  const theme = typeof options['theme'] === 'string' ? options['theme'] : DEFAULT_THEME
+
   on('ui.render', { component: 'AssistantMessage' }, async ($, e, next) => {
     if (!isTakenOver(e.surface, e.viewport?.isFullscreen, e.props)) {
       return next(e)
@@ -60,7 +61,7 @@ export const register: Register = on => {
   on('ui.render', { component: 'Pane', requestId: PANE }, async ($, e) => {
     const { Box, Text } = $.ui.resolve(e)
     const file = await read($, opened)
-    const drawing = file === null ? { error: 'No file opened.' } : await draw($, file, e.props.bodyColumns)
+    const drawing = file === null ? { error: 'No file opened.' } : await draw($, file, e.props.bodyColumns, theme)
     if ('error' in drawing) {
       return <Text dimColor>{drawing.error}</Text>
     }
@@ -128,8 +129,8 @@ async function open($: EngineInterface, link: string): Promise<void> {
   await $.ui.open({ id: PANE, title: name })
 }
 
-/** The file laid out `columns` wide, the last one kept until the file, the width or the theme changes. */
-async function draw($: EngineInterface, file: Opened, columns: number): Promise<Drawing> {
+/** The file laid out `columns` wide in `theme`, the last one kept until the file, the width or the theme changes. */
+async function draw($: EngineInterface, file: Opened, columns: number, theme: string): Promise<Drawing> {
   const mrk = await loadRenderer($)
   if (mrk === undefined) {
     return { error: 'mrk could not start.' }
@@ -142,12 +143,12 @@ async function draw($: EngineInterface, file: Opened, columns: number): Promise<
     if (size > mrk.maxInputBytes) {
       return { error: `${withoutControls(file.name)} is larger than mrk reads.` }
     }
-    const key = JSON.stringify([file.path, mtimeMs, columns, THEME])
+    const key = JSON.stringify([file.path, mtimeMs, columns, theme])
     if (last?.key === key) {
       return last.drawing
     }
     newestKey = key
-    const drawing = rendered(mrk, await readText($, file.path, size), columns)
+    const drawing = rendered(mrk, await readText($, file.path, size), columns, theme)
     if (drawing === undefined) {
       return { error: 'mrk could not draw the file.' }
     }
@@ -162,10 +163,10 @@ async function draw($: EngineInterface, file: Opened, columns: number): Promise<
 }
 
 /** The layout, its texts stripped of control characters, `undefined` when the call threw or its answer is no layout. */
-function rendered(mrk: Renderer, markdown: string, columns: number): Drawing | undefined {
+function rendered(mrk: Renderer, markdown: string, columns: number, theme: string): Drawing | undefined {
   let answer: string
   try {
-    answer = mrk.render(markdown, columns, THEME)
+    answer = mrk.render(markdown, columns, theme)
   } catch {
     // A panic aborts the call and may leave the instance broken.
     isBroken = true
