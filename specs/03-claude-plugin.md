@@ -19,7 +19,9 @@ It runs mrk as WebAssembly (`01-architecture.md`, WebAssembly), from the committ
 ## The pane
 
 - A press keeps the file's path in `$.state` (`mrk.opened`) and opens the pane `mrk`, titled with the file's name.
-- The pane draws the file at its `bodyColumns`, as `render` lays it out in `mrk-dark` (Claude Code does not say whether its theme is light or dark): each span a `Text` with its colours, bold, italic, underline, strikethrough and dim.
+- The pane draws the file at its `bodyColumns`, as `render` lays it out in the theme the `theme` field of the manifest's `userConfig` holds: each span a `Text` with its colours, bold, italic, underline, strikethrough and dim.
+  The field offers every theme mrk ships, in `theme::names()` order, `mrk-dark` by default (Claude Code does not say whether its theme is light or dark); a test in `wasm/` holds the list to mrk's and lays each out.
+  A theme colours the text and code panels only, never the page: plain text lands on the terminal's own background, so a light theme suits a light terminal.
   A new width, theme, file or modification time lays it out again; otherwise the last layout is drawn, a layout kept only when no newer one was asked for meanwhile.
   The tree holds the lines of the window (`scroll.offset`, `scroll.bodyRows`) and 40 above and below it, between two empty `Box`es as tall as the lines left out, so a file of any length stays within a tree's bounds (100,000 characters); a scroll asks the pane again. The architecture spec's window at 80 columns serializes to about 43,000 characters.
 - Below `min_columns()` (20) the pane says it is too narrow and reads nothing; a file over `max_input_bytes()` (`markdown::MAX_INPUT_BYTES`, 8 MiB) says it is too large, read no further than its size; a file that cannot be read, or that mrk refuses, says so in one dim line, and so does a renderer that does not compile, compiled again at the next draw; a layout is kept only when `render` returned it. Nothing throws.

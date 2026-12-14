@@ -18,7 +18,12 @@ At the prompt of a Claude Code session in the terminal:
 - A reply with a `mermaid` block, or a summary, stays Claude Code's own, so vt-mermaid still draws its diagrams: its paths open Claude Code's file pane.
   In a reply the mod draws, another mod's drawing of a fence in another language does not run: Claude Code raises no event a mod can answer for a click on a link it drew itself.
 - A width change lays the file out again; a pane under 20 columns, a file over 8 MiB or one that cannot be read shows a short dim line instead.
-- The pane draws in `mrk-dark`: Claude Code does not say whether its theme is light or dark.
+- The pane draws in `mrk-dark` unless you pick another theme: Claude Code does not say whether its theme is light or dark.
+
+## Theme
+
+Pick the pane's theme when you install the mod, or later on its Theme row in `/config`: `mrk-dark`, `mrk-light`, `catppuccin-mocha`, `catppuccin-latte`, `tokyo-night`, `nord`, `dracula`, `gruvbox-dark`, `gruvbox-light`, `github-dark` or `github-light`.
+A theme colours the text and code blocks, not the pane's background, so a light theme reads well only on a light terminal.
 
 It reads the file pressed and nothing else, writes nothing but its own state and never reaches the network: [`specs/03-claude-plugin.md`](../specs/03-claude-plugin.md).
 
